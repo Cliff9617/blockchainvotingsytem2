@@ -10,25 +10,74 @@
 import { createWorker } from 'tesseract.js';
 import { prepareImageForOcr } from './imageOptimizer';
 
+/**
+ * ID-number vs card-serial vocabulary.
+ *
+ * The Ministry of Interior's Maisha Card FAQ states the card carries "an ID
+ * number, a card serial number" as two DIFFERENT numbers. On the card,
+ * "CARD NO" is the card SERIAL number - never the ID number.
+ *
+ * Legacy adult National ID numbers are 8 digits (7-9 seen); the Maisha Namba
+ * (UPI) is 14 digits (a newborn's birth-certificate UPI). Both are valid on a
+ * Maisha Card. There is no published national check-digit scheme - do not
+ * invent one; ICAO MRZ check digits exist and are handled separately.
+ */
+export const KENYAN_ID_LENGTH_CLASS = /^(?:\d{7,9}|\d{14})$/;
+
+// ID-number labels: every alternative requires the word NO/NUMBER/NUM after
+// the label word, with a word boundary - so the "ID" inside the
+// "IDENTITY CARD" header can never act as an anchor, and "CARD NO" (the
+// serial) is not in this class at all.
+const ID_NUMBER_LABEL = new RegExp(
+  [
+    '\\bID\\s*(?:NO\\.?|NUMBER|NUM)\\b',
+    '\\bNATIONAL\\s*ID\\s*(?:NO\\.?|NUMBER)\\b',
+    '\\bMAISHA\\s*(?:NAMBA|NUMBER\\s*NO\\.?|NO\\.?)\\b',
+    '\\bIDENTITY\\s*CARD\\s*(?:NO\\.?|NUMBER)\\b',
+    '\\bNAMBARI\\s*YA\\s*(?:KI|U)?TAMBULISHO\\b',
+    '\\b(?:MAISHA\\s*)?UPI\\s*(?:NO\\.?)?\\b',
+  ].join('|'),
+  'i'
+);
+
+// Serial labels: SERIAL NO, SERIAL NUMBER, and CARD NO / CARD NUMBER
+// (the card instance serial per the Ministry FAQ).
+const SERIAL_NUMBER_LABEL = new RegExp(
+  [
+    '\\bSERIAL\\s*(?:NO\\.?|NUMBER)\\b',
+    '\\bSERIA[LI]\\s*NO\\b',
+    '\\bCARD\\s*(?:NO\\.?|NUMBER)\\b',
+    '\\bNAMBA\\s*YA\\s*KARDA\\b',
+  ].join('|'),
+  'i'
+);
+
+// Lines that must never yield the ID number.
+const NOISE_LINE = /\bDATE\b|\bBIRTH\b|\bEXPIRY\b|\bEXPIRES\b|\bVALID\b|\bISSUE\b|\bPHONE\b|\bTEL\b|\bSERIAL\b|\bCARD\s*NO\b|\bCHIEF\b|\bELDER\b|\bOFFICER\b|\bCAN\b/i;
+
 export const KENYAN_ID_REGEX = {
   // Official headers (Old & New Maisha)
   COUNTRY_HEADER: /(?:REPUBLIC\s+OF\s+KENYA|JAMHURI\s+YA\s+KENYA)/i,
   DOC_TITLE: /(?:IDENTITY\s*CARD|NATIONAL\s*IDENTITY|KITAMBULISHO|MAISHA\s*CARD|MAISHA\s*NAMBA|MAISHA)/i,
-  
-  // ID Number labels (Old: ID NUMBER / ID NO. New: MAISHA NUMBER / MAISHA NO / CARD NO / PERSONAL NO)
-  ID_LABEL: /(?:ID(?:\s*NO\.?|\s*NUMBER)?|IDENTITY\s*CARD\s*NUMBER|NAMBARI\s*YA\s*UTAMBULISHO|MAISHA\s*(?:NUMBER|NO\.?|NAMBA)|NATIONAL\s*ID\s*NO\.?|CARD\s*NO\.?|PERSONAL\s*NO\.?)[:\s]*/i,
-  SERIAL_LABEL: /(?:SERIAL(?:\s*NO\.?|\s*NUMBER)?|SERIA[LI]\s*NO|CARD\s*NO\.?)[:\s]*/i,
+
+  // NOTE: ID_LABEL is the STRICT form (requires NO/NUMBER). Kept exported
+  // for the authenticity marker check, which only needs "some ID label seen".
+  ID_LABEL: ID_NUMBER_LABEL,
+  SERIAL_LABEL: SERIAL_NUMBER_LABEL,
+  ID_NUMBER_LABEL,
+  SERIAL_NUMBER_LABEL,
+  NOISE_LINE,
   NAME_LABEL: /(?:FULL\s*NAMES?|NAMES?|JINA\s*KAMILI|SURNAME|GIVEN\s*NAMES?)[:\s]*/i,
-  DOB_LABEL: /(?:DATE\s*OF\s*BIRTH|DOB|TAREHE\s*YA\s*KUZALIWA)[:\s]*/i,
-  
-  // 7 to 9 digit Kenyan National ID / Maisha Namba
-  ID_VALUE: /\b\d{7,9}\b/,
+  DOB_LABEL: /(?:DATE\s*OF\s+BIRTH|DOB|TAREHE\s*YA\s*KUZALIWA)[:\s]*/i,
+
+  // Legacy 7-9 digit ID number or 14-digit Maisha Namba (UPI)
+  ID_VALUE: KENYAN_ID_LENGTH_CLASS,
+  ID_LENGTH_CLASS: KENYAN_ID_LENGTH_CLASS,
   DATE_VALUE: /\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b/,
-  
+
   // Backside anchors (District/Division for old, MRZ/County/Expiry for Maisha)
   BACK_ANCHORS: /(?:DISTRICT|DIVISION|LOCATION|SUB-LOCATION|TAWALA|WILAYA|SIGNATURE|THUMBPRINT|COUNTY|SUB-COUNTY|EXPIRY\s*DATE|DATE\s*OF\s*EXPIRY|IDKEN|I<KEN)/i,
 };
-
 // Singleton worker for instant subsequent OCR scans without re-downloading worker/traineddata
 let sharedWorkerPromise = null;
 
@@ -150,53 +199,68 @@ export function detectKenyanCardType(text) {
  * Dedicated ID extractor for the FRONT of Kenya Maisha Cards (3rd Gen)
  * Specifically handles laser-engraved digits, spaces between characters, and Maisha Card field formats.
  */
+/**
+ * Extract the card SERIAL number (the card-instance number, per the Ministry
+ * FAQ the card carries both an ID number and a card serial number). Handles
+ * OCR-damaged variants (SERIA L, SERIALNO, SERIAI) and takes only the digit
+ * run so a label cannot be swallowed into the value.
+ */
+export function extractSerialNumber(text) {
+  const raw = (text || '').replace(/\r/g, '');
+  const m = raw.match(/(?:SERIA[LI]|SERIAL|CARD\s*NO\.?|NAMBA\s*YA\s*KARDA)[\s:.-]*(?:NO\.?|NUMBER)?[\s:.-]*([0-9OIliZzBbGgSs$]{5,20})/i);
+  if (!m || !m[1]) return '';
+  const digits = sanitizeOcrDigits(m[1].replace(/[^0-9A-Za-z]/g, ''));
+  return /^\d{5,20}$/.test(digits) ? digits : '';
+}
+
 export function extractMaishaCardId(text, expectedId = '') {
   const raw = (text || '').replace(/\r/g, '');
 
-  // 1. Check if expectedId is present on the front of the Maisha Card
+  // 1. Expected-ID echo — only when the expected value is actually found on
+  //    the card front (findIdNumberOnFront requires label anchoring).
   if (expectedId) {
     const cleanExp = String(expectedId).replace(/\D/g, '');
-    if (cleanExp.length >= 7 && findIdNumberOnFront(cleanExp, raw)) {
+    if (cleanExp.length >= 7 && cleanExp.length <= 15 && findIdNumberOnFront(cleanExp, raw)) {
       return cleanExp;
     }
   }
 
-  // 2. Scan Maisha Card front labels:
-  // - ID NO., ID NO, ID NUMBER
-  // - MAISHA NAMBA, MAISHA NUMBER, MAISHA NO
-  // - NATIONAL ID NO., NATIONAL ID NUMBER, NATIONAL ID
-  // - CARD NO., DOCUMENT NO., PERSONAL NO., UPI
-  const maishaLabelPatterns = [
-    /(?:(?:MAISHA|NATIONAL\s*ID|PERSONAL)\s*(?:NAMBA|NUMBER|NO\.?)?|(?:ID|1D|I\.D\.|1\.D\.|IO|10)\s*(?:NO\.?|NUMBER|NUM)?|CARD\s*(?:NO\.?|NUMBER)|UPI\s*(?:NO\.?)?)[\s:.-]*([0-9OIliZzBbGgSs$]{1,2}[0-9OIliZzBbGgSs$\s.-]{5,15}?)(?=(?:[A-Za-z]{3,}|[\r\n]{2,}|$))/i,
-    /(?:MAISHA|NATIONAL\s*ID|ID\s*NO|IDENTITY\s*CARD)[\s:.-]*\n+[\s:.-]*([0-9OIliZzBbGgSs$]{1,2}[0-9OIliZzBbGgSs$\s.-]{5,15}?)(?=(?:[A-Za-z]{3,}|$))/i,
-    /(?:IDKEN|I<KEN)([0-9OIliZzBbGg]{7,10})/i,
+  // 2. Label-anchored extraction. "CARD NO" / "CARD NUMBER" / "PERSONAL NO"
+  //    are the SERIAL class (the card INSTANCE number per the Ministry FAQ)
+  //    and are deliberately absent from these patterns.
+  const idLabelPatterns = [
+    new RegExp("(?:(?:MAISHA\\s*(?:NAMBA|NUMBER\\s*NO\\.?|NO\\.?))|(?:NATIONAL\\s*ID\\s*(?:NO\\.?|NUMBER))|(?:(?:ID|1D|I\\.D\\.|1\\.D\\.)\\s*(?:NO\\.?|NUMBER|NUM))|(?:UPI\\s*(?:NO\\.?))|(?:NAMBARI\\s*YA\\s*(?:KI|U)?TAMBULISHO))[\\s:.-]*([0-9OIliZzBbGgSs$]{1,2}[0-9OIliZzBbGgSs$\\s.-]{5,25}?)(?=(?:[A-Za-z]{3,}|$))", 'i'),
+    new RegExp("(?:MAISHA|NATIONAL\\s*ID|ID\\s*NO|NAMBARI\\s*YA)[\\s:.-]*\\n+[\\s:.-]*([0-9OIliZzBbGgSs$]{1,2}[0-9OIliZzBbGgSs$\\s.-]{5,25}?)(?=(?:[A-Za-z]{3,}|$))", 'i'),
   ];
 
-  for (const pat of maishaLabelPatterns) {
+  // Serial (card-instance) number — excluded from ID consideration below.
+  const serial = extractSerialNumber(raw);
+
+  for (const pat of idLabelPatterns) {
     const m = raw.match(pat);
     if (m && m[1]) {
       const cleaned = sanitizeOcrDigits(m[1].replace(/[\s.-]/g, ''));
-      const digitMatch = cleaned.match(/\d{7,9}/);
-      if (digitMatch) {
+      // 8-digit legacy ID or 14-digit Maisha Namba (UPI)
+      const digitMatch = cleaned.match(/\d{14}|\d{7,9}/);
+      if (digitMatch && digitMatch[0] !== serial) {
         return digitMatch[0];
       }
     }
   }
 
-  // 3. Scan standalone 7-9 digit sequences on the Maisha Card front (skipping dates, CAN, serial)
+  // 3. Standalone scan — serial/noise/date lines are skipped entirely so the
+  //    card serial number can never be returned as the ID number.
   const lines = raw.split('\n');
   for (const line of lines) {
-    // Skip lines indicating dates (Expiry Date, Date of Birth, Date of Issue)
-    if (/EXPIRY|BIRTH|ISSUE|DATE|SERIAL|CAN[:\s]/i.test(line)) continue;
+    if (NOISE_LINE.test(line)) continue;
 
     const words = line.trim().split(/\s+/);
     for (let i = 0; i < words.length; i++) {
-      // 1 to 3 words grouped together to bridge laser-engraved space separation (e.g., "38 491 024")
       for (let span = 1; span <= 3 && i + span <= words.length; span++) {
         const slice = words.slice(i, i + span).join('');
-        if (/[./-]\d{2,4}/.test(slice)) continue; // ignore dates
+        if (/[./-]\d{2,4}/.test(slice)) continue; // dates
         const cand = sanitizeOcrDigits(slice.replace(/[^0-9A-Za-z]/g, ''));
-        if (/^\d{7,9}$/.test(cand)) {
+        if (KENYAN_ID_LENGTH_CLASS.test(cand) && cand !== serial) {
           return cand;
         }
       }
@@ -205,6 +269,7 @@ export function extractMaishaCardId(text, expectedId = '') {
 
   return null;
 }
+
 
 /**
  * Dedicated ID extractor for Traditional 2nd Gen Laminated Kenyan National IDs
@@ -214,29 +279,25 @@ export function extractOldKenyanId(text, expectedId = '') {
 
   if (expectedId) {
     const cleanExp = String(expectedId).replace(/\D/g, '');
-    if (cleanExp.length >= 7 && findIdNumberOnFront(cleanExp, raw)) {
+    if (cleanExp.length >= 7 && cleanExp.length <= 15 && findIdNumberOnFront(cleanExp, raw)) {
       return cleanExp;
     }
   }
 
-  // Identify Serial Number to avoid mixing with ID number
-  const serialMatch = raw.match(/(?:SERIAL(?:\s*NO\.?|\s*NUMBER)?|SERIA[LI]\s*NO)[\s:.-]*([0-9A-Z\s.-]{6,15})/i);
-  let serialDigits = '';
-  if (serialMatch && serialMatch[1]) {
-    serialDigits = sanitizeOcrDigits(serialMatch[1].replace(/[\s.-]/g, ''));
-  }
+  // Serial (card-instance) number — never mixed with the ID number.
+  const serial = extractSerialNumber(raw);
 
-  const oldLabelPatterns = [
-    /(?:(?:ID|1D|I\.D\.|1\.D\.)\s*(?:NO\.?|NUMBER)?|NAMBARI\s*YA\s*(?:KITAMBULISHO|UTAMBULISHO)|KITAMBULISHO)[\s:.-]*([0-9OIliZzBbGgSs$]{1,2}[0-9OIliZzBbGgSs$\s.-]{5,15}?)(?=(?:[A-Za-z]{3,}|[\r\n]{2,}|$))/i,
-    /(?:(?:ID|1D)\s*(?:NO\.?|NUMBER)?|KITAMBULISHO)[\s:.-]*\n+[\s:.-]*([0-9OIliZzBbGgSs$]{1,2}[0-9OIliZzBbGgSs$\s.-]{5,15}?)(?=(?:[A-Za-z]{3,}|$))/i,
+  const idLabelPatterns = [
+    new RegExp("(?:(?:(?:ID|1D|I\\.D\\.|1\\.D\\.)\\s*(?:NO\\.?|NUMBER|NUM)?)|(?:NAMBARI\\s*YA\\s*(?:KI|U)?TAMBULISHO)|(?:KITAMBULISHO))[\\s:.-]*([0-9OIliZzBbGgSs$]{1,2}[0-9OIliZzBbGgSs$\\s.-]{5,25}?)(?=(?:[A-Za-z]{3,}|$))", 'i'),
+    new RegExp("(?:(?:ID|1D)\\s*(?:NO\\.?|NUMBER)?|KITAMBULISHO)[\\s:.-]*\\n+[\\s:.-]*([0-9OIliZzBbGgSs$]{1,2}[0-9OIliZzBbGgSs$\\s.-]{5,25}?)(?=(?:[A-Za-z]{3,}|$))", 'i'),
   ];
 
-  for (const pat of oldLabelPatterns) {
+  for (const pat of idLabelPatterns) {
     const m = raw.match(pat);
     if (m && m[1]) {
       const cleaned = sanitizeOcrDigits(m[1].replace(/[\s.-]/g, ''));
-      const digitMatch = cleaned.match(/\d{7,9}/);
-      if (digitMatch && digitMatch[0] !== serialDigits) {
+      const digitMatch = cleaned.match(/\d{14}|\d{7,9}/);
+      if (digitMatch && digitMatch[0] !== serial) {
         return digitMatch[0];
       }
     }
@@ -244,14 +305,14 @@ export function extractOldKenyanId(text, expectedId = '') {
 
   const lines = raw.split('\n');
   for (const line of lines) {
-    if (/SERIAL|SERIA/i.test(line)) continue;
+    if (NOISE_LINE.test(line)) continue;
     const words = line.trim().split(/\s+/);
     for (let i = 0; i < words.length; i++) {
       for (let span = 1; span <= 3 && i + span <= words.length; span++) {
         const slice = words.slice(i, i + span).join('');
         if (/[./-]\d{2,4}/.test(slice)) continue;
         const cand = sanitizeOcrDigits(slice.replace(/[^0-9A-Za-z]/g, ''));
-        if (/^\d{7,9}$/.test(cand) && cand !== serialDigits) {
+        if (KENYAN_ID_LENGTH_CLASS.test(cand) && cand !== serial) {
           return cand;
         }
       }
@@ -260,6 +321,7 @@ export function extractOldKenyanId(text, expectedId = '') {
 
   return null;
 }
+
 
 /**
  * Evaluate document authenticity (Checks for required Kenyan ID markers on both Old & Maisha cards)
@@ -306,7 +368,7 @@ export function evaluateKenyanIdAuthenticity(ocrText) {
  * Extract fields from Kenyan ID Front OCR text (Supports both 2nd Gen and Maisha Card)
  * Employs card-specific specialized extraction for New Maisha Card and Old IDs.
  */
-export function extractKenyanIdData(ocrText, expectedId = '') {
+export function extractKenyanIdData(ocrText, expectedId = '', backText = '') {
   const normalized = (ocrText || '').replace(/\r/g, '');
   const cardType = detectKenyanCardType(normalized);
   const isMaisha = cardType === 'New Maisha Smart Card';
@@ -317,62 +379,235 @@ export function extractKenyanIdData(ocrText, expectedId = '') {
     fullName: null,
     dob: null,
     cardType,
+    surname: null,
+    givenNames: null,
+    sex: null,
+    homeAreaAtIssue: null,
+    cardIssue: null,
+    mrz: null,
+    discrepancies: [],
   };
 
-  // 1. Identify Serial Number first to avoid confusing it with the ID number
-  const serialMatch = normalized.match(
-    /(?:SERIAL(?:\s*NO\.?|\s*NUMBER)?|SERIA[LI]\s*NO|CARD\s*NO\.?)[\s:.-]*([0-9A-Z\s.-]{6,15})/i
-  );
-  if (serialMatch && serialMatch[1]) {
-    result.serialNumber = sanitizeOcrDigits(serialMatch[1].replace(/[\s.-]/g, ''));
-  }
+  // 1. Serial (card-instance) number — must never be returned as the ID number
+  result.serialNumber = extractSerialNumber(normalized) || null;
 
-  // 2. Extract ID number using card-specific algorithms
-  if (isMaisha) {
-    result.idNumber = extractMaishaCardId(normalized, expectedId);
-  } else {
-    result.idNumber = extractOldKenyanId(normalized, expectedId);
-  }
-
-  // Fallback: If not found, try the other extractor
-  if (!result.idNumber) {
-    result.idNumber = isMaisha
+  // 2. ID number: card-specific extractors with cross-fallback
+  let idNumber = isMaisha
+    ? extractMaishaCardId(normalized, expectedId)
+    : extractOldKenyanId(normalized, expectedId);
+  if (!idNumber) {
+    idNumber = isMaisha
       ? extractOldKenyanId(normalized, expectedId)
       : extractMaishaCardId(normalized, expectedId);
   }
 
-  // 3. Extract Full Name (Handles separate SURNAME & GIVEN NAMES on Maisha Cards)
-  const surnameMatch = normalized.match(/(?:SURNAME|JINA\s*LA\s*UKOO)[:\s]*([A-Z\s]{2,40})(?=\n|GIVEN|FIRST|DATE|SEX|$)/i);
-  const givenNamesMatch = normalized.match(/(?:GIVEN\s*NAMES?|OTHER\s*NAMES?|MAJINA\s*MENGINE)[:\s]*([A-Z\s]{2,40})(?=\n|SURNAME|DATE|SEX|$)/i);
-
-  if (surnameMatch && givenNamesMatch) {
-    result.fullName = `${givenNamesMatch[1].trim()} ${surnameMatch[1].trim()}`.replace(/\s+/g, ' ').toUpperCase();
-  } else {
-    const nameMatch = normalized.match(
-      /(?:FULL\s*NAMES?|NAMES?|JINA\s*KAMILI|SURNAME|GIVEN\s*NAMES?)[:\s]*([A-Z\s]{4,60})(?=\n|DATE|SEX|DISTRICT|EXPIRY|$)/i
-    );
-    if (nameMatch && nameMatch[1]) {
-      result.fullName = nameMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
+  // 3. MRZ (Maisha Card ICAO TD1) is the CANONICAL number source; a mismatch
+  //    between the MRZ document number and the visual-zone value is a fraud
+  //    signal and is never silently reconciled.
+  const mrz = parseMaishaMrz(normalized);
+  if (mrz && mrz.docNumber) {
+    result.mrz = mrz;
+    if (idNumber && idNumber !== mrz.docNumber) {
+      result.discrepancies.push({
+        field: 'idNumber',
+        ocr: idNumber,
+        mrz: mrz.docNumber,
+        note: 'Visual-zone ID number disagrees with the machine-readable zone — flagged for review.',
+      });
+    } else if (!idNumber) {
+      idNumber = mrz.docNumber;
+      result.discrepancies.push({
+        field: 'idNumber',
+        mrz: mrz.docNumber,
+        note: 'ID taken from the MRZ; the visual number was unreadable — flagged for review.',
+      });
     }
   }
+  result.idNumber = idNumber;
+  result.idNumberKind = result.idNumber
+    ? (result.idNumber.length === 14 ? 'maisha_namba' : 'legacy')
+    : null;
 
-  // 4. Extract Date of Birth
-  const dobMatch = normalized.match(/(?:DATE\s*OF\s*BIRTH|DOB|TAREHE\s*YA\s*KUZALIWA)[:\s]*([0-9OIli./-]{8,12})/i)
+  // 4. Names — SURNAME / GIVEN NAMES (Maisha) or FULL NAMES (2nd Gen)
+  const surnameMatch = normalized.match(/(?:SURNAME|JINA\s*LA\s*UKOO)[:\s]*([A-Z\s]{2,40})(?=\n|GIVEN|FIRST|DATE|SEX|$)/i);
+  const givenNamesMatch = normalized.match(/(?:GIVEN\s*NAMES?|OTHER\s*NAMES?|MAJINA\s*MENGINE)[:\s]*([A-Z\s]{2,40})(?=\n|SURNAME|DATE|SEX|$)/i);
+  if (surnameMatch) result.surname = surnameMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
+  if (givenNamesMatch) result.givenNames = givenNamesMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
+  if (result.surname && result.givenNames) {
+    result.fullName = `${result.givenNames} ${result.surname}`;
+  } else {
+    const nameMatch = normalized.match(
+      /(?:FULL\s*NAMES?|NAMES?|JINA\s*KAMILI)[:\s]*([A-Z\s]{4,60})(?=\n|DATE|SEX|DISTRICT|EXPIRY|$)/i
+    );
+    if (nameMatch && nameMatch[1]) result.fullName = nameMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
+  }
+
+  // 5. Date of birth
+  const dobMatch = normalized.match(/(?:DATE\s*OF\s+BIRTH|DOB|TAREHE\s*YA\s*KUZALIWA)[:\s]*([0-9OIli./-]{8,12})/i)
     || normalized.match(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b/);
   if (dobMatch) {
     const rawDob = dobMatch[1] || dobMatch[0];
-    const cleanedDob = sanitizeOcrDigits(rawDob);
-    const dateParts = cleanedDob.match(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b/);
+    const dateParts = sanitizeOcrDigits(rawDob).match(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b/);
     if (dateParts) {
-      const d = dateParts[1].padStart(2, '0');
-      const m = dateParts[2].padStart(2, '0');
-      const y = dateParts[3];
-      result.dob = `${y}-${m}-${d}`;
+      result.dob = `${dateParts[3]}-${dateParts[2].padStart(2, '0')}-${dateParts[1].padStart(2, '0')}`;
+    }
+  }
+
+  // 6. Card-issue provenance (Maisha front: PLACE OF ISSUE / DATE OF ISSUE)
+  const issue = extractFrontIssueFields(normalized);
+  if (Object.keys(issue).length) result.cardIssue = issue;
+
+  // 7. Back side: home-area provenance captured AT TIME OF ISSUE.
+  //    Historical data — NOT evidence of current residence.
+  if (backText) {
+    const back = extractBackFields(backText);
+    result.homeAreaAtIssue = back;
+    if (!result.serialNumber && back.serialNumber) result.serialNumber = back.serialNumber;
+    if (!result.cardIssue && back.placeOfIssue) {
+      result.cardIssue = { placeOfIssue: back.placeOfIssue, dateOfIssue: back.dateOfIssue || null };
     }
   }
 
   return result;
 }
+
+/**
+ * Maisha Card MRZ (ICAO 9303 TD1: 3 lines x 30 chars, document code IDKEN).
+ * Returns null when no MRZ is present (all 2nd Gen cards, damaged OCR).
+ * The document number is the canonical ID source when present.
+ */
+export function parseMaishaMrz(rawText) {
+  const raw = (rawText || '').replace(/\r/g, '');
+  const mrzLines = raw
+    .split('\n')
+    .map((l) => l.replace(/\s/g, ''))
+    .filter((l) => l.length === 30 && /^[A-Z0-9<]+$/.test(l));
+
+  if (mrzLines.length < 2) return null;
+
+  const line1 = mrzLines[0];
+  if (!line1.startsWith('IDKEN') && !line1.startsWith('I<KEN')) return null;
+
+  const line2 = mrzLines[1];
+  const docNumber = line2.slice(0, 9).replace(/</g, '');
+  return {
+    docCode: line1.slice(0, 5),
+    docNumber: docNumber || null,
+    docCheck: line2[9] || null,
+    dobYy: line2.slice(13, 15),
+    dobMm: line2.slice(15, 17),
+    dobDd: line2.slice(17, 19),
+    nationality: line2.slice(20, 23).replace(/</g, '') || null,
+  };
+}
+
+/**
+ * Front-side issue fields (Maisha Card prints PLACE OF ISSUE / DATE OF
+ * ISSUE / DATE OF EXPIRY on the front; the 2nd Gen card has DATE OF ISSUE).
+ */
+export function extractFrontIssueFields(frontText) {
+  const out = {};
+  const lines = (frontText || '').split('\n');
+  const find = (re) => {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const m = line.match(re);
+      if (!m) continue;
+      const after = line.slice(m.index + m[0].length).replace(/^[\s:.-]+/, '').trim();
+      if (after && after.length >= 2) return after.toUpperCase();
+      for (let j = i + 1; j < lines.length; j++) {
+        const v = lines[j].trim();
+        if (v && v.length >= 2) return v.toUpperCase();
+      }
+    }
+    return null;
+  };
+  const place = find(/PLACE\s*OF\s*ISSUE|OFFICE\s*OF\s*ISSUE/i);
+  const issue = find(/DATE\s*OF\s*ISSUE/i);
+  const expiry = find(/DATE\s*OF\s*EXPIRY|EXPIRY\s*DATE/i);
+  if (place) out.placeOfIssue = place;
+  if (issue) out.dateOfIssue = issue;
+  if (expiry) out.expiryDate = expiry;
+  return out;
+}
+
+/**
+ * Back-side fields of the Kenyan National ID. Anchors are the Form Reg. 136A
+ * (D) labels (Kiswahili) plus the printed English labels. District of BIRTH
+ * and home district are separate fields BY DESIGN: the first is where the ID
+ * was registered, the second is where the holder lived then. Neither is
+ * evidence of current residence — a person may be issued an ID in Mombasa and
+ * lawfully reside, register and vote in Mandera.
+ */
+export function extractBackFields(backText) {
+  const out = {};
+  const lines = (backText || '').replace(/\r/g, '').split('\n');
+
+  const FIELDS = [
+    { key: 'serialNumber', label: /SERIA[LI]|SERIAL|REG\.?\s*136C|CARD\s*NO/i, digits: true },
+    { key: 'districtOfBirth', label: /(?:DISTRICT\s*OF\s*BIRTH|WILAYA\s*YA\s*KUZALIWA)/i },
+    { key: 'homeDistrict', label: /(?:(?:HOME\s*)?DISTRICT|WILAYA\s*YA\s*MAKAO)/i },
+    { key: 'division', label: /DIVISION|TARAFA/i },
+    { key: 'constituency', label: /CONSTITUENCY|ENEO\s*LA\s*BUNGE/i },
+    { key: 'location', label: /LOCATION|MTAA(?!\s*MDOGO)/i },
+    { key: 'subLocation', label: /SUB[\s-]?LOCATION|MTAA\s*MDOGO|MTA\s*MDOGO/i },
+    { key: 'village', label: /VILLAGE|KIJIJI|ESTATE/i },
+    { key: 'homeAddress', label: /ADDRESS|ANWANI/i },
+    { key: 'county', label: /COUNTY|KAUNTI/i },
+    { key: 'subCounty', label: /SUB[\s-]?COUNTY/i },
+    { key: 'ward', label: /WARD|WADI/i },
+    { key: 'placeOfIssue', label: /PLACE\s*OF\s*ISSUE|OFFICE\s*OF\s*ISSUE/i },
+    { key: 'dateOfIssue', label: /DATE\s*OF\s*ISSUE/i },
+    // Opportunistic only — presence on the card is not consistently documented
+    { key: 'chiefName', label: /CHIEF'?S?\s*NAME/i },
+    { key: 'chiefContact', label: /CHIEF'?S?\s*(?:CONTACT|TEL|PHONE)|SIMU/i },
+  ];
+
+  for (const f of FIELDS) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      // district-of-birth must not match a plain DISTRICT line
+      if (f.key === 'districtOfBirth' && !/BIRTH|KUZALIWA/i.test(line)) continue;
+      const m = line.match(f.label);
+      if (!m) continue;
+      let value = line.slice(m.index + m[0].length).replace(/^[\s:.-]+/, '').trim();
+      if (!value) {
+        for (let j = i + 1; j < lines.length; j++) {
+          const v = lines[j].trim();
+          if (v && v.length >= 2) { value = v; break; }
+        }
+      }
+      if (!value) continue;
+      if (f.digits) {
+        // Prefer the LAST digit run on the whole line — labels like
+        // "SERIAL NUMBER" precede the value and must not be sanitized into it.
+        const runs = sanitizeOcrDigits(line.replace(/[^0-9A-Za-z \t]/g, ' ')).match(/\d{5,20}/g) || [];
+        const digits = runs.length ? runs[runs.length - 1] : sanitizeOcrDigits(value.replace(/[^0-9A-Za-z]/g, ''));
+        if (!/^\d{5,20}$/.test(digits)) continue;
+        out[f.key] = digits;
+      } else {
+        out[f.key] = value.toUpperCase();
+      }
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * Full structured extraction across BOTH sides. The registration flow calls
+ * this and the voter confirms the result — OCR seeds a form, it never
+ * self-certifies.
+ */
+export function extractFullIdData({ frontText, backText = '', expectedId = '' }) {
+  const data = extractKenyanIdData(frontText, expectedId, backText);
+  return {
+    ...data,
+    extractionMethod: data.mrz ? 'ocr+mrz' : 'ocr',
+    extractedAt: new Date().toISOString(),
+  };
+}
+
 
 /**
  * Fuzzy Name Matcher
@@ -431,16 +666,13 @@ export function findIdNumberOnFront(expectedId, frontText) {
   if (!cleanExpected || cleanExpected.length < 7) return false;
 
   const raw = (frontText || '').replace(/\r/g, '');
-  const rawNoSpaces = raw.replace(/\s+/g, '');
-  const sanitizedNoSpaces = sanitizeOcrDigits(rawNoSpaces);
+  const lines = raw.split('\n');
 
-  // 1. Direct substring match
-  if (rawNoSpaces.includes(cleanExpected) || sanitizedNoSpaces.includes(cleanExpected)) {
-    return true;
-  }
-
-  // 2. Resilient regex pattern accounting for spaces and OCR character substitutions
-  const pattern = cleanExpected.split('').map(digit => {
+  // Confusion-class tolerant pattern: OCR confuses 0/O/D/Q, 1/I/l, 2/Z, 5/S, 8/B, 6/G.
+  // Laser-engraved cards carry spaces/dots between digits, so separators are allowed.
+  // NOTE: there is NO "one digit wrong" acceptance - a 1-off match is a different
+  // human's ID number, and accepting it would be a false verification.
+  const pattern = cleanExpected.split('').map((digit) => {
     switch (digit) {
       case '0': return '[0OoDQ]';
       case '1': return '[1Il|!i]';
@@ -452,39 +684,30 @@ export function findIdNumberOnFront(expectedId, frontText) {
     }
   }).join('[\\s.-]*');
 
-  const reg = new RegExp(pattern, 'i');
-  if (reg.test(raw)) {
-    return true;
-  }
+  const re = new RegExp(pattern, 'i');
 
-  // 3. Sliding window match allowing 1 OCR digit error across extracted numeric tokens
-  const lines = raw.split('\n');
-  for (const line of lines) {
-    if (/SERIAL|SERIA/i.test(line)) continue;
-    const words = line.trim().split(/\s+/);
-    for (let i = 0; i < words.length; i++) {
-      for (let span = 1; span <= 3 && i + span <= words.length; span++) {
-        const slice = words.slice(i, i + span).join('');
-        const cand = sanitizeOcrDigits(slice.replace(/[^0-9A-Za-z]/g, ''));
-        if (cand.length >= 7 && cand.length <= 9) {
-          if (cand === cleanExpected) return true;
-          if (Math.abs(cand.length - cleanExpected.length) <= 1) {
-            let matches = 0;
-            const minLen = Math.min(cand.length, cleanExpected.length);
-            for (let k = 0; k < minLen; k++) {
-              if (cand[k] === cleanExpected[k]) matches++;
-            }
-            if (matches / cleanExpected.length >= 0.85) {
-              return true;
-            }
-          }
-        }
-      }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // Anchoring requirement: the matching digits must sit on a line that
+    // carries an ID-number label (same line), on the line AFTER a label-only
+    // line, or on the MRZ. A number found inside a name or an arbitrary token
+    // never counts.
+    const labelHere = ID_NUMBER_LABEL.test(line);
+    const labelBefore = i > 0 && ID_NUMBER_LABEL.test(lines[i - 1]) && !/[0-9OIliZzBbGgSs$]{4,}/.test(lines[i - 1]);
+    const mrzLine = /IDKEN|I<KAN/.test(line);
+    if (!labelHere && !labelBefore && !mrzLine) continue;
+
+    const tokens = line.split(/[\s.-]+/);
+    for (const token of tokens) {
+      if (re.test(token)) return true;
     }
+    // The whole line (for spaced-out laser engraving: "38 491 024" on one line)
+    if (re.test(line.replace(/(?<![A-Za-z])[\s.-]+(?![A-Za-z])/g, ''))) return true;
   }
 
   return false;
 }
+
 
 /**
  * Strict Document Verification & Security Cross-Matching
@@ -562,6 +785,11 @@ const kenyanIdOcr = {
   extractOldKenyanId,
   evaluateKenyanIdAuthenticity,
   extractKenyanIdData,
+  extractFullIdData,
+  extractBackFields,
+  extractFrontIssueFields,
+  parseMaishaMrz,
+  extractSerialNumber,
   validateNameMatch,
   verifyKenyanIdDocument,
 };

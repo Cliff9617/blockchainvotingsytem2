@@ -10,7 +10,7 @@ import {
   checkFacePosition,
 } from '../utils/faceDetection';
 import { verifyVoterIdentity } from '../services/smileIdService';
-import { ShieldCheckIcon, ClockIcon } from '../components/common/Icons';
+import { ShieldCheckIcon, ClockIcon, InfoIcon } from '../components/common/Icons';
 import { runOcrOnImage, verifyKenyanIdDocument } from '../utils/kenyanIdOcr';
 import { compressAndResizeImage } from '../utils/imageOptimizer';
 
@@ -172,8 +172,8 @@ const RegistrationPage = ({
     }
     if (!personalDetails.nationalId.trim()) {
       errors.nationalId = 'National ID number is required';
-    } else if (!/^\d{7,9}$/.test(personalDetails.nationalId.trim())) {
-      errors.nationalId = 'National ID must contain 7 to 9 digits';
+    } else if (!/^(?:\d{7,9}|\d{14})$/.test(personalDetails.nationalId.trim())) {
+    errors.nationalId = 'National ID must be 7-9 digits (legacy card) or 14 digits (Maisha Namba)';
     }
     if (!personalDetails.dob) {
       errors.dob = 'Date of birth is required for automated identity verification';
@@ -313,14 +313,16 @@ const RegistrationPage = ({
 
   const handleApplyExtractedId = (newId) => {
     if (!newId) return;
+    // OCR only SEEDS the form. The extracted number is never self-certified:
+    // isValid/idNumberMatched stay false and the verification step re-checks
+    // the entered number against the document (and the provider, when live).
     setPersonalDetails(prev => ({ ...prev, nationalId: newId }));
     if (ocrResult) {
       setOcrResult(prev => ({
         ...prev,
-        isValid: true,
-        idNumberMatched: true,
+        isValid: false, idNumberMatched: false,
         extractedId: newId,
-        summary: `Document verified: Authentic ${prev.cardType} confirmed (ID: ${newId}).`,
+        summary: `Number read from your ${prev.cardType || 'ID document'} (ID: ${newId}). Confirm it matches — verification will re-check.`,
       }));
       setOcrError('');
     }
@@ -988,7 +990,7 @@ const RegistrationPage = ({
                   value={personalDetails.nationalId}
                   onChange={handlePersonalChange}
                   placeholder="e.g. 1234567"
-                  maxLength={9}
+                  maxLength={14}
                   className={`w-full px-4 py-3 border rounded-lg focus:ring-2 focus:ring-green-500 outline-none ${
                     personalErrors.nationalId ? 'border-red-300 bg-red-50' : 'border-gray-300'
                   }`}
@@ -1080,6 +1082,15 @@ const RegistrationPage = ({
           <div className="bg-white rounded-xl shadow-md p-8">
             <h2 className="text-2xl font-bold text-gray-900 mb-6">Voting Area</h2>
             <p className="text-gray-600 mb-6">Select your location to determine your voting constituency and ward.</p>
+            <div className="flex items-start gap-2 bg-blue-50 border border-blue-200 rounded-lg p-3 mb-6">
+              <InfoIcon className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
+              <p className="text-sm text-blue-800">
+                <strong>Your ID is not your address.</strong> The home area printed on your national ID
+                (front and back) is where the card was <em>issued</em> — it does not limit where you
+                live or vote. Choose below where you actually reside and vote, even if it differs from
+                the district on your card.
+              </p>
+            </div>
             
             <div className="space-y-6">
               <div>
