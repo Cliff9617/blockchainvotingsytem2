@@ -750,7 +750,25 @@ export const verifyKenyanIdDocument = ({
 
   // 4. Name Match Check
   const combinedText = `${frontText} ${backText}`;
-  const nameMatch = validateNameMatch(expectedFullName, frontText) || validateNameMatch(expectedFullName, combinedText);
+  // Name check across BOTH sides of the card. The old code used
+  // `a || b` where both branches return an OBJECT (always truthy), so the
+  // back-side fallback never ran and the result object was discarded.
+  // Now: front first, then back, then the extracted surname+given names —
+  // and the actual `.matched` flag decides.
+  const nameSources = [frontText, backText, combinedText].filter(Boolean);
+  let nameMatch = { matched: false, score: 0, matchedCount: 0, totalTokens: 0 };
+  for (const source of nameSources) {
+    const attempt = validateNameMatch(expectedFullName, source);
+    if (attempt.matched) {
+      nameMatch = attempt;
+      break;
+    }
+  }
+  // Also accept when the extracted surname + given names reconstruct the name
+  if (!nameMatch.matched && extracted.fullName) {
+    const reconstructed = validateNameMatch(expectedFullName, extracted.fullName);
+    if (reconstructed.matched) nameMatch = reconstructed;
+  }
 
   if (!nameMatch.matched) {
     errors.push(`Full Name mismatch: The name "${expectedFullName}" was not identified on the card.`);

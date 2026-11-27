@@ -38,6 +38,11 @@ import { createCommitment } from './identityVerificationService';
  * derive the commitment. They are never sent over the network and never
  * persisted.
  *
+ * The session starter is called at BOTH candidate paths — `/.netlify/functions/`
+ * (the canonical Netlify function route, works without any redirect config)
+ * and `/api/` (the friendly alias) — because a site's redirect rules depend on
+ * dashboard build settings we don't control. Whichever answers first wins.
+ *
  * @returns {Promise<Object>} {
  *   sandbox: boolean,
  *   smileJobId: string,
@@ -58,26 +63,35 @@ export const startIdentityVerification = async ({
   // Salted commitment: keccak256(nationalId | voterSecret | electionId | salt)
   const { commitment, salt } = createCommitment({ nationalId, voterSecret, electionId });
 
-  let data;
-  try {
-    const response = await fetch('/api/smile-verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ commitment, salt, electionId, idType }),
-    });
+  const payload = JSON.stringify({ commitment, salt, electionId, idType });
+  const candidates = ['/.netlify/functions/smile-verify', '/api/smile-verify'];
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error || `Verification session failed (HTTP ${response.status})`);
+  let data = null;
+  let lastError = null;
+  for (const path of candidates) {
+    try {
+      const response = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+      });
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        lastError = new Error(
+          errorData.error || 'Verification session failed (HTTP ' + response.status + ')'
+        );
+        continue;
+      }
+      data = await response.json();
+      break;
+    } catch (err) {
+      // Network-level failure (DNS, 404 page HTML, CORS) — try the next path.
+      lastError = err;
     }
-    data = await response.json();
-  } catch (err) {
-    // No client-side fallback: an error is an error. The voter retries or is
-    // routed to the human-review queue — never silently verified.
-    console.error('[IdentityVerification] session start failed:', err.message);
-    throw err;
   }
-
+  if (!data) {
+    throw lastError || new Error('Identity verification session could not be started. Please try again.');
+  }
   if (data.sandbox) {
     return {
       sandbox: true,
