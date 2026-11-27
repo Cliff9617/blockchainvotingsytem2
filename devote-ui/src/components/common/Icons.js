@@ -215,3 +215,16 @@ export const CubeIcon = ({ className = "w-5 h-5" }) => (
     <P d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
   </Svg>
 );
+
+export const CameraIcon = ({ className = "w-5 h-5" }) => (
+  <Svg className={className}>
+    <P d="M3 9a2 2 0 012-2h2l2-2h8l2 2h2a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+    <P d="M12 16a3.5 3.5 0 100-7 3.5 3.5 0 000 7z" />
+  </Svg>
+);
+
+export const UploadIcon = ({ className = "w-5 h-5" }) => (
+  <Svg className={className}>
+    <P d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0-12l-4 4m4-4l4 4" />
+  </Svg>
+);

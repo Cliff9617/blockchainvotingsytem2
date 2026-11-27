@@ -81,6 +81,7 @@ export const startIdentityVerification = async ({
   if (data.sandbox) {
     return {
       sandbox: true,
+      commitment,
       smileJobId: data.smileJobId,
       message: data.message || 'Sandbox mode — no identity check is performed.',
     };
@@ -88,6 +89,7 @@ export const startIdentityVerification = async ({
 
   return {
     sandbox: false,
+    commitment,
     smileJobId: data.smileJobId,
     partnerId: data.partnerId,
     signature: data.signature,
