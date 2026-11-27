@@ -2,15 +2,35 @@
  * Netlify Serverless Function: smile-verify
  * POST /.netlify/functions/smile-verify (proxied as POST /api/smile-verify)
  *
- * Initiates a Smile ID Document Verification & Enhanced KYC check for a Kenyan voter.
- * Rigorously checks that uploaded National ID front/back documents match entered details.
+ * Identity Verification SESSION STARTER.
+ *
+ * The browser NEVER sees Smile ID credentials. The SPA computes a salted
+ * commitment to the voter's National ID + secret + election (see
+ * src/services/identityVerificationService.js) and sends ONLY that
+ * commitment here. This function:
+ *
+ *   1. writes a PENDING verification record (commitment + salt + electionId,
+ *      nothing else — see lib/identityDisposition.cjs) to Firestore,
+ *   2. mints a short-lived Smile ID partner signature server-side,
+ *   3. returns the signature + timestamp + jobId so the SPA can boot the
+ *      Smile ID v12 Web SDK (Enhanced Document Verification:
+ *      document authenticity + face compare + active liveness "turn right,
+ *      then left" + issuer/registry cross-check).
+ *
+ * The authoritative verdict arrives asynchronously on /smile-callback and is
+ * the ONLY thing written back. The browser result is never a verdict.
+ *
+ * If Smile ID credentials are not configured the function returns
+ * { sandbox: true } so the UI can show an honest "sandbox simulation"
+ * state. It NEVER fabricates a verified result.
  */
 
 'use strict';
 
 const crypto = require('crypto');
 const { initializeApp, cert, getApps } = require('firebase-admin/app');
-const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { getFirestore } = require('firebase-admin/firestore');
+const { buildPendingRecord, IdentitySchemaError } = require('./lib/identityDisposition.cjs');
 
 // ── Firebase Admin initialisation (lazy singleton) ─────────────────────────
 function getDb() {
@@ -20,133 +40,34 @@ function getDb() {
       : process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
 
     if (!rawKey) {
-      console.warn('[smile-verify] Warning: FIREBASE_SERVICE_ACCOUNT_KEY not set.');
+      console.warn('[smile-verify] FIREBASE_SERVICE_ACCOUNT_KEY not set — verification records will not persist');
       return null;
     }
-
     try {
-      const serviceAccount = JSON.parse(rawKey);
-      initializeApp({ credential: cert(serviceAccount) });
+      initializeApp({ credential: cert(JSON.parse(rawKey)) });
     } catch (err) {
-      console.error('[smile-verify] Failed to parse service account key:', err.message);
+      console.error('[smile-verify] service account key parse failed:', err.message);
       return null;
     }
   }
   return getFirestore();
 }
 
-/**
- * Build HMAC-SHA256 sec_key for the Smile ID REST API
- */
-function buildSecKey(partnerId, apiKey, jobId) {
+function buildSecKey(partnerId, apiKey) {
   const timestamp = new Date().toISOString();
   const toSign = `${partnerId}:${timestamp}`;
   const signature = crypto.createHmac('sha256', apiKey).update(toSign).digest('base64');
   return `${signature}|${timestamp}`;
 }
 
-// ── Smile ID helper ─────────────────────────────────────────────────────────
-async function runSmileKyc({ nationalId, fullName, dob, country = 'KE', idFrontBase64, ocrResult }) {
-  const partnerId = process.env.SMILE_PARTNER_ID || process.env.SMILE_PARTNER;
-  const apiKey    = process.env.SMILE_API_KEY;
-  const env       = (process.env.SMILE_ENVIRONMENT || 'sandbox').toLowerCase();
-
-  const jobId   = `KE-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const userId  = `voter-${Date.now()}`;
-
-  // Fail-closed if OCR indicated mismatch or fake/blank document
-  if (ocrResult && !ocrResult.isValid) {
-    return {
-      jobId,
-      userId,
-      smileResponse: {
-        ConfidenceValue: '10.0',
-        Actions: {
-          Verify_ID_Number: 'Failed',
-          Return_Personal_Info: 'Not Verified',
-        },
-        ResultCode: '0811',
-        ResultText: 'Document OCR Verification Failed: ID details do not match image scan.',
-      },
-    };
-  }
-
-  // If partnerId and apiKey are not configured or in sandbox mock mode
-  if (!partnerId || !apiKey || partnerId === 'placeholder_partner_id') {
-    const isMockValid = (
-      /^\d{7,9}$/.test(nationalId) &&
-      fullName.trim().length >= 3 &&
-      (!ocrResult || ocrResult.isValid)
-    );
-
-    return {
-      jobId,
-      userId,
-      smileResponse: {
-        ConfidenceValue: isMockValid ? '98.5' : '20.0',
-        Actions: {
-          Verify_ID_Number: isMockValid ? 'Passed' : 'Failed',
-          Return_Personal_Info: isMockValid ? 'Verified' : 'Not Verified',
-        },
-        ResultCode: isMockValid ? '1012' : '1013',
-        ResultText: isMockValid
-          ? 'ID Verified Successfully (Sandbox Simulation)'
-          : 'ID Verification Failed: Document did not match voter data',
-      },
-    };
-  }
-
-  // Official Smile ID API endpoint
-  const baseUrl = env === 'production'
-    ? 'https://3eydmgh10d.execute-api.us-west-2.amazonaws.com/prod'
-    : 'https://testapi.smileidentity.com/v1';
-
-  const names = fullName.trim().split(/\s+/);
-  const firstName = names[0] || '';
-  const lastName = names.slice(1).join(' ') || firstName;
-
-  const payload = {
-    source_sdk:         'rest_api',
-    source_sdk_version: '1.0.0',
-    partner_id:         partnerId,
-    partner_params: {
-      job_id:   jobId,
-      user_id:  userId,
-      job_type: 5, // Enhanced KYC / ID verification
-    },
-    id_info: {
-      first_name:  firstName,
-      last_name:   lastName,
-      country:     country,
-      id_type:     'NATIONAL_ID',
-      id_number:   nationalId,
-      dob:         dob,
-    },
-    timestamp: new Date().toISOString(),
-    sec_key:   buildSecKey(partnerId, apiKey, jobId),
-  };
-
-  const response = await fetch(`${baseUrl}/id_verification`, {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body:    JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Smile ID API error ${response.status}: ${errText}`);
-  }
-
-  const data = await response.json();
-  return { jobId, userId, smileResponse: data };
+function newJobId() {
+  return `job-${Date.now().toString(36)}-${crypto.randomBytes(5).toString('hex')}`;
 }
 
-// ── Main handler ─────────────────────────────────────────────────────────────
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
-    return { statusCode: 204, headers: corsHeaders(), body: '' };
+    return json(204, {});
   }
-
   if (event.httpMethod !== 'POST') {
     return json(405, { error: 'Method not allowed' });
   }
@@ -158,157 +79,96 @@ exports.handler = async (event) => {
     return json(400, { error: 'Invalid JSON body' });
   }
 
-  const {
-    nationalId,
-    fullName,
-    dob,
-    walletAddress,
-    userId: frontendUserId,
-    idFrontBase64,
-    idBackBase64,
-    ocrResult,
-  } = body;
+  const { commitment, salt, electionId, idType } = body;
 
-  // ── Input validation ──────────────────────────────────────────────────────
-  if (!nationalId || !/^\d{7,9}$/.test(String(nationalId).trim())) {
-    return json(400, { error: 'Valid Kenyan National ID (7-9 digits) is required' });
-  }
-  if (!fullName || fullName.trim().length < 3) {
-    return json(400, { error: 'Full legal name is required' });
-  }
-  if (!dob || !/^\d{4}-\d{2}-\d{2}$/.test(dob)) {
-    return json(400, { error: 'Date of birth is required (YYYY-MM-DD format)' });
-  }
-  if (!walletAddress) {
-    return json(400, { error: 'Wallet address is required' });
+  // ── Validate the commitment shape ───────────────────────────────────────────
+  if (!commitment || !salt || !electionId) {
+    return json(400, { error: 'commitment, salt and electionId are required' });
   }
 
-  // ── Strict Security Guard against Fake or Blank Documents ─────────────────
-  if (ocrResult && !ocrResult.isValid) {
-    console.log('[smile-verify] Security Guard: Rejecting invalid/mismatched document.');
-    const rejJobId = `REJ-${Date.now()}`;
-    const db = getDb();
-    if (db) {
-      try {
-        await updateVoterVerificationStatus(db, walletAddress, 'smile_rejected', rejJobId);
-      } catch (_) {}
-    }
-
-    return json(200, {
-      jobId: rejJobId,
-      status: 'REJECTED',
-      message: 'Document Verification Rejected: Uploaded image does not match the entered National ID or name.',
+  // Build the pending record through the allowlist guard. Any PII-shaped
+  // field in the request is ignored; only the allowlisted fields exist.
+  let record;
+  try {
+    record = buildPendingRecord({
+      commitment,
+      salt,
+      electionId,
+      idType,
+      provider: 'smileid_enhanced_document_verification',
     });
+  } catch (err) {
+    if (err instanceof IdentitySchemaError) {
+      return json(400, { error: err.message });
+    }
+    console.error('[smile-verify] record build failed:', err);
+    return json(500, { error: 'Could not start verification session' });
   }
 
   const db = getDb();
+  const jobId = newJobId();
 
-  // ── Call Smile ID ─────────────────────────────────────────────────────────
-  let jobId, smileResponse;
-  try {
-    const result = await runSmileKyc({
-      nationalId: String(nationalId).trim(),
-      fullName:   fullName.trim(),
-      dob:        dob.trim(),
-      idFrontBase64,
-      ocrResult,
-    });
-    jobId         = result.jobId;
-    smileResponse = result.smileResponse;
-  } catch (err) {
-    console.error('[smile-verify] Smile ID call failed:', err.message);
-    return json(502, { error: 'Identity verification service unavailable. Please try again.' });
-  }
-
-  // ── Determine status ─────────────────────────────────────────────────────
-  let status = 'PENDING';
-  const returnInfo = smileResponse?.Actions?.Return_Personal_Info;
-  const verifyId = smileResponse?.Actions?.Verify_ID_Number;
-  const resultCode = String(smileResponse?.ResultCode || '');
-
-  if (returnInfo === 'Verified' || verifyId === 'Passed' || resultCode === '1012' || resultCode === '0810') {
-    status = 'VERIFIED';
-  } else if (returnInfo === 'Not Verified' || returnInfo === 'Not Found' || verifyId === 'Failed' || resultCode === '0811') {
-    status = 'REJECTED';
-  } else {
-    status = 'PENDING_REVIEW';
-  }
-
-  // ── Store job in Firestore ────────────────────────────────────────────────
+  // ── Persist the pending verification record (commitments only) ─────────────
   if (db) {
     try {
-      const jobDoc = {
-        jobId,
-        walletAddress,
-        frontendUserId: frontendUserId || walletAddress,
-        status,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-        nationalIdSuffix: String(nationalId).trim().slice(-3),
-        smileResultCode: resultCode || null,
-        smileConfidence: smileResponse?.ConfidenceValue || null,
-        ocrMatched: ocrResult ? ocrResult.isValid : null,
-      };
-
-      await db.collection('smileVerificationJobs').doc(jobId).set(jobDoc);
-
-      const voterStatus = status === 'VERIFIED' ? 'smile_verified' :
-                          status === 'REJECTED' ? 'smile_rejected' : 'pending_review';
-      await updateVoterVerificationStatus(db, walletAddress, voterStatus, jobId);
-    } catch (dbErr) {
-      console.warn('[smile-verify] Firestore save warning:', dbErr.message);
+      await db.collection('identityVerifications').doc(record.commitment).set(
+        { ...record, smileJobId: jobId },
+        { merge: true }
+      );
+    } catch (err) {
+      console.error('[smile-verify] Firestore write failed:', err.message);
+      return json(502, { error: 'Verification session could not be created. Please try again.' });
     }
   }
 
-  return json(200, {
-    jobId,
-    status,
-    message: statusMessage(status),
-  });
-};
+  // ── Mint the Smile ID partner signature server-side ────────────────────────
+  const partnerId = process.env.SMILE_PARTNER_ID || process.env.SMILE_PARTNER;
+  const apiKey = process.env.SMILE_API_KEY;
+  const env = (process.env.SMILE_ENVIRONMENT || 'sandbox').toLowerCase();
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-async function updateVoterVerificationStatus(db, walletAddress, smileStatus, jobId) {
+  if (!partnerId || !apiKey || partnerId === 'placeholder_partner_id') {
+    // Honest sandbox: the SPA shows "sandbox simulation" and the record stays
+    // pending for human review. No fabricated verification, ever.
+    console.log('[smile-verify] Sandbox mode: no Smile ID credentials configured');
+    return json(200, {
+      sandbox: true,
+      smileJobId: jobId,
+      message: 'Identity verification is running in sandbox mode. No identity check is performed.',
+    });
+  }
+
   try {
-    const snap = await db.collection('voterRegistrationRequests')
-      .where('walletAddress', '==', walletAddress)
-      .limit(1)
-      .get();
-
-    if (!snap.empty) {
-      await snap.docs[0].ref.update({
-        smileStatus,
-        smileJobId:  jobId,
-        smileAt:     FieldValue.serverTimestamp(),
-        updatedAt:   FieldValue.serverTimestamp(),
-      });
-    }
+    const [signature, timestamp] = buildSecKey(partnerId, apiKey).split('|');
+    return json(200, {
+      sandbox: false,
+      smileJobId: jobId,
+      partnerId,
+      signature,
+      timestamp,
+      environment: env === 'production' ? 'production' : 'sandbox',
+      sdkConfig: {
+        product: 'enhanced_document_verification',
+        useStrictMode: true,           // Enhanced SmartSelfie active liveness (turn right, then left)
+        documentCaptureModes: ['camera'],
+        idSelection: { KE: ['IDENTITY_CARD'] },
+        consentRegion: 'eu',           // stricter consent default — the honest choice
+      },
+    });
   } catch (err) {
-    console.warn('[smile-verify] Could not update voter registration status:', err.message);
+    console.error('[smile-verify] signature mint failed:', err.message);
+    return json(502, { error: 'Identity verification service unavailable. Please try again.' });
   }
-}
-
-function statusMessage(status) {
-  switch (status) {
-    case 'VERIFIED':       return 'Identity verified successfully with Smile ID';
-    case 'REJECTED':       return 'Identity verification failed. The uploaded document does not match voter records.';
-    case 'PENDING_REVIEW': return 'Verification pending official IEBC review.';
-    default:               return 'Verification submitted. Results will be processed shortly.';
-  }
-}
-
-function corsHeaders() {
-  return {
-    'Access-Control-Allow-Origin':  '*',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  };
-}
+};
 
 function json(statusCode, body) {
   return {
     statusCode,
-    headers: { 'Content-Type': 'application/json', ...corsHeaders() },
-    body:    JSON.stringify(body),
+    headers: {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    },
+    body: JSON.stringify(body),
   };
 }

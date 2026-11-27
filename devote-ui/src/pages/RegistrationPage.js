@@ -731,23 +731,22 @@ const RegistrationPage = ({
         cleanSelfie = await compressAndResizeImage(cleanSelfie, 480, 0.65);
       }
 
-      console.log('STEP 5: Running Smile ID automated voter verification...');
+      console.log('STEP 5: Starting identity verification session (commitment pipeline)...');
       let smileResult = { success: false, status: 'PENDING_REVIEW', jobId: null };
       try {
+        // The National ID + the voter's own PIN are used ONLY to derive the
+        // salted commitment (keccak256) in memory — never sent, never stored.
+        // The verdict arrives asynchronously via the Smile ID webhook and
+        // lands on the verification record; nothing here can self-approve.
         smileResult = await verifyVoterIdentity({
+          electionId: '1',
           nationalId: personalDetails.nationalId,
-          fullName: personalDetails.fullName,
-          dob: personalDetails.dob || '1995-01-01',
-          walletAddress: account || `wallet_${personalDetails.nationalId}`,
-          userId: `voter_${personalDetails.nationalId}`,
-          idFrontBase64: cleanFront,
-          idBackBase64: cleanBack,
-          selfieBase64: cleanSelfie,
-          ocrResult: ocrResult,
+          voterSecret: personalDetails.pin,
+          idType: 'KE_NATIONAL_ID',
         });
-        console.log('[RegistrationPage] Smile ID result:', smileResult);
+        console.log('[RegistrationPage] Identity session result:', smileResult);
       } catch (smileErr) {
-        console.warn('[RegistrationPage] Smile ID verification call failed:', smileErr);
+        console.warn('[RegistrationPage] Identity verification session failed:', smileErr);
       }
 
       const isSmileVerified = smileResult.status === 'VERIFIED';

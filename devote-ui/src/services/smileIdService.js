@@ -1,147 +1,176 @@
 /**
- * Smile ID Voter Verification Client Service
- * Handles communication with backend serverless verification functions
- * and Firestore status listeners for voter KYC validation.
+ * Identity Verification Client Service
+ *
+ * The browser NEVER sees Smile ID credentials and NEVER decides whether a
+ * voter is verified. The flow is:
+ *
+ *   SPA  ── commitment+salt ──▶  /api/smile-verify  ──▶ Smile ID token minted
+ *                                       │
+ *                                       └─▶ Firestore: identityVerifications/{commitment}
+ *                                                (pending record, allowlisted fields only)
+ *   Smile ID webhook ──▶ /api/smile-callback ──▶ Firestore: disposition write
+ *
+ * The client's only jobs: compute the salted commitment, start the session,
+ * then LISTEN to the Firestore record for the authoritative disposition. The
+ * authoritative result never comes from the browser.
+ *
+ * Deliberately removed from this file (both were real security bugs found in
+ * audit):
+ *   - client-side auto-approve fallback (`runSecureClientVerification`) —
+ *     a browser can't verify anything, and this path forged "VERIFIED"
+ *     results from OCR alone;
+ *   - the `localStorage` verification cache that gates then trusted —
+ *     seeding one localStorage key skipped identity checks entirely.
  */
 
 import { db } from '../firebase';
-import { collection, query, where, getDocs, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
+import { createCommitment } from './identityVerificationService';
 
-const LOCAL_STORAGE_VERIFICATIONS = 'devote_smile_verifications';
+/* ------------------------------------------------------------------ */
+/* Session start                                                      */
+/* ------------------------------------------------------------------ */
 
 /**
- * Submit identity details and front/back card images for automated verification via Smile ID
- * @param {Object} details - { nationalId, fullName, dob, walletAddress, userId, idFrontBase64, idBackBase64, selfieBase64, ocrResult }
- * @returns {Promise<Object>} { success: boolean, status: string, jobId: string, message: string }
+ * Compute the salted commitment and start a verification session.
+ *
+ * The National ID number and voter secret are used ONLY here, in memory, to
+ * derive the commitment. They are never sent over the network and never
+ * persisted.
+ *
+ * @returns {Promise<Object>} {
+ *   sandbox: boolean,
+ *   smileJobId: string,
+ *   partnerId?, signature?, timestamp?, sdkConfig?   // present only in live mode
+ *   message: string
+ * }
  */
-export const verifyVoterIdentity = async ({
+export const startIdentityVerification = async ({
+  electionId,
   nationalId,
-  fullName,
-  dob,
-  walletAddress,
-  userId,
-  idFrontBase64 = null,
-  idBackBase64 = null,
-  selfieBase64 = null,
-  ocrResult = null,
+  voterSecret,
+  idType = 'KE_NATIONAL_ID',
 }) => {
-  // 1. Strict Client-Side Document Guard:
-  // If OCR analysis failed, immediately reject
-  if (ocrResult && !ocrResult.isValid) {
-    console.warn('[SmileIdService] Rejected: OCR document analysis failed:', ocrResult.summary);
-    const rejectionResult = {
-      success: false,
-      status: 'REJECTED',
-      message: ocrResult.summary || 'Uploaded document does not match Kenyan National ID card specifications.',
-    };
-    saveLocalVerification(walletAddress, rejectionResult);
-    return rejectionResult;
-  }
+  if (!electionId) throw new Error('electionId is required');
+  if (!nationalId) throw new Error('nationalId is required to derive the commitment');
+  if (!voterSecret) throw new Error('voterSecret is required to derive the commitment');
 
-  // If no document was uploaded, reject
-  if (!idFrontBase64 && !ocrResult) {
-    return {
-      success: false,
-      status: 'REJECTED',
-      message: 'Both front and back photos of your Kenyan National ID are required for verification.',
-    };
-  }
+  // Salted commitment: keccak256(nationalId | voterSecret | electionId | salt)
+  const { commitment, salt } = createCommitment({ nationalId, voterSecret, electionId });
 
+  let data;
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
-
     const response = await fetch('/api/smile-verify', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        nationalId: String(nationalId).trim(),
-        fullName: fullName.trim(),
-        dob: dob ? dob.trim() : '',
-        walletAddress: walletAddress.toLowerCase(),
-        userId: userId || walletAddress.toLowerCase(),
-        idFrontBase64,
-        idBackBase64,
-        selfieBase64,
-        ocrResult: ocrResult ? {
-          isValid: ocrResult.isValid,
-          extractedId: ocrResult.extractedId,
-          extractedDob: ocrResult.extractedDob,
-          idNumberMatched: ocrResult.idNumberMatched,
-          nameMatched: ocrResult.nameMatched,
-        } : null,
-      }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ commitment, salt, electionId, idType }),
     });
 
-    clearTimeout(timeoutId);
-
     if (!response.ok) {
-      if (response.status === 404 || response.status === 502) {
-        console.warn('[SmileIdService] Backend endpoint 404/502. Running client verification with OCR security check.');
-        return runSecureClientVerification({ nationalId, fullName, walletAddress, ocrResult, idFrontBase64 });
-      }
-
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error || `Verification failed with HTTP ${response.status}`);
+      throw new Error(errorData.error || `Verification session failed (HTTP ${response.status})`);
     }
+    data = await response.json();
+  } catch (err) {
+    // No client-side fallback: an error is an error. The voter retries or is
+    // routed to the human-review queue — never silently verified.
+    console.error('[IdentityVerification] session start failed:', err.message);
+    throw err;
+  }
 
-    const data = await response.json();
-
-    saveLocalVerification(walletAddress, data);
-
+  if (data.sandbox) {
     return {
-      success: true,
-      jobId: data.jobId,
-      status: data.status,
-      message: data.message,
+      sandbox: true,
+      smileJobId: data.smileJobId,
+      message: data.message || 'Sandbox mode — no identity check is performed.',
+    };
+  }
+
+  return {
+    sandbox: false,
+    smileJobId: data.smileJobId,
+    partnerId: data.partnerId,
+    signature: data.signature,
+    timestamp: data.timestamp,
+    sdkConfig: data.sdkConfig,
+    message: data.message,
+  };
+};
+
+/* ------------------------------------------------------------------ */
+/* Status listeners (the authoritative source)                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Subscribe to the authoritative verification disposition for a commitment.
+ * The record holds ONLY: commitment, salt, electionId, idType, provider,
+ * smileJobId, verificationStatus, verificationReason, reviewState...
+ * so subscribing client-side is safe by construction.
+ *
+ * @returns {Function} unsubscribe
+ */
+export const subscribeVerificationStatus = (commitment, onChange) => {
+  if (!commitment || !onChange) return () => {};
+
+  return onSnapshot(
+    doc(db, 'identityVerifications', commitment),
+    (snap) => {
+      if (!snap.exists) {
+        onChange({ verificationStatus: 'pending', verificationReason: null, reviewState: 'pending' });
+        return;
+      }
+      const d = snap.data();
+      onChange({
+        verificationStatus: d.verificationStatus,
+        verificationReason: d.verificationReason,
+        reviewState: d.reviewState,
+        verifiedAt: d.verifiedAt || null,
+      });
+    },
+    (err) => {
+      console.warn('[IdentityVerification] status listener error:', err.message);
+      onChange({ verificationStatus: 'error', verificationReason: err.message, reviewState: 'manual_review' });
+    }
+  );
+};
+
+/** One-shot read of the same record. */
+export const getVerificationStatus = async (commitment) => {
+  if (!commitment) return { verificationStatus: 'pending', verificationReason: null, reviewState: 'pending' };
+  try {
+    const snap = await getDoc(doc(db, 'identityVerifications', commitment));
+    if (!snap.exists) return { verificationStatus: 'pending', verificationReason: null, reviewState: 'pending' };
+    const d = snap.data();
+    return {
+      verificationStatus: d.verificationStatus,
+      verificationReason: d.verificationReason,
+      reviewState: d.reviewState,
+      verifiedAt: d.verifiedAt || null,
     };
   } catch (err) {
-    console.error('[SmileIdService] Verification error:', err.message);
-
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      return runSecureClientVerification({ nationalId, fullName, walletAddress, ocrResult, idFrontBase64 });
-    }
-
-    return {
-      success: false,
-      status: 'ERROR',
-      message: err.message || 'Identity verification service unavailable. Please try again.',
-    };
+    console.warn('[IdentityVerification] status read failed:', err.message);
+    return { verificationStatus: 'error', verificationReason: err.message, reviewState: 'manual_review' };
   }
 };
 
+/* ------------------------------------------------------------------ */
+/* Legacy voter-registration status (admin/review views)              */
+/* ------------------------------------------------------------------ */
+
 /**
- * Check Smile ID verification status for a voter's wallet address
+ * Legacy read of the older registration-request pipeline. Used by the admin
+ * review views and the VotePage advisory log — NOT as a verification verdict
+ * and with NO localStorage fallback.
  */
 export const checkSmileVerificationStatus = async (walletAddress) => {
   if (!walletAddress) {
     return { verified: false, status: 'NO_WALLET', message: 'No wallet connected' };
   }
 
-  const normalizedWallet = walletAddress.toLowerCase();
-
   try {
-    const jobsRef = collection(db, 'smileVerificationJobs');
-    const q = query(jobsRef, where('walletAddress', '==', normalizedWallet));
-    const snap = await getDocs(q);
-
-    if (!snap.empty) {
-      const jobData = snap.docs[0].data();
-      const isVerified = jobData.status === 'VERIFIED';
-      return {
-        verified: isVerified,
-        status: jobData.status,
-        jobId: jobData.jobId,
-        reviewedAt: jobData.updatedAt,
-      };
-    }
-
     const reqRef = collection(db, 'voterRegistrationRequests');
-    const q2 = query(reqRef, where('walletAddress', '==', walletAddress));
-    const snap2 = await getDocs(q2);
+    const q = query(reqRef, where('walletAddress', '==', walletAddress));
+    const snap2 = await getDocs(q);
 
     if (!snap2.empty) {
       const regData = snap2.docs[0].data();
@@ -154,114 +183,67 @@ export const checkSmileVerificationStatus = async (walletAddress) => {
       };
     }
   } catch (firestoreErr) {
-    console.warn('[SmileIdService] Firestore check failed, checking local cache:', firestoreErr.message);
-  }
-
-  const cached = getLocalVerification(normalizedWallet);
-  if (cached) {
-    return {
-      verified: cached.status === 'VERIFIED',
-      status: cached.status,
-      jobId: cached.jobId,
-    };
+    console.warn('[SmileIdService] legacy status read failed:', firestoreErr.message);
   }
 
   return {
     verified: false,
     status: 'UNVERIFIED',
-    message: 'Identity has not been verified yet with Smile ID',
+    message: 'Identity has not been verified in the legacy pipeline',
   };
 };
 
+/* ------------------------------------------------------------------ */
+/* Compatibility wrapper for the registration submit path             */
+/* ------------------------------------------------------------------ */
+
 /**
- * Subscribe to real-time verification status updates
+ * Backwards-compatible wrapper used by RegistrationPage's submit handler.
+ * Starts a real verification session and returns an HONEST result — it never
+ * fabricates success. In sandbox mode the result is `PENDING_REVIEW`, not
+ * `VERIFIED`.
+ *
+ * @returns {Promise<Object>} { success, status, smileJobId?, commitment?, salt?, sandbox?, message }
  */
-export const subscribeToVerificationStatus = (walletAddress, onUpdate) => {
-  if (!walletAddress) return () => {};
+export const verifyVoterIdentity = async ({
+  electionId = '1',
+  nationalId,
+  voterSecret,
+  idType = 'KE_NATIONAL_ID',
+}) => {
+  try {
+    const session = await startIdentityVerification({ electionId, nationalId, voterSecret, idType });
 
-  const normalizedWallet = walletAddress.toLowerCase();
-  const jobsRef = collection(db, 'smileVerificationJobs');
-  const q = query(jobsRef, where('walletAddress', '==', normalizedWallet));
-
-  return onSnapshot(q, (snapshot) => {
-    if (!snapshot.empty) {
-      const jobData = snapshot.docs[0].data();
-      onUpdate({
-        verified: jobData.status === 'VERIFIED',
-        status: jobData.status,
-        jobId: jobData.jobId,
-      });
+    if (session.sandbox) {
+      return {
+        success: true,
+        status: 'PENDING_REVIEW',
+        smileJobId: session.smileJobId,
+        sandbox: true,
+        message: session.message,
+      };
     }
-  }, (err) => {
-    console.warn('[SmileIdService] Realtime listener error:', err);
-  });
-};
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
-function saveLocalVerification(walletAddress, data) {
-  try {
-    const list = JSON.parse(localStorage.getItem(LOCAL_STORAGE_VERIFICATIONS) || '{}');
-    list[walletAddress.toLowerCase()] = {
-      ...data,
-      timestamp: Date.now(),
+    return {
+      success: true,
+      status: 'VERIFICATION_STARTED',
+      smileJobId: session.smileJobId,
+      sandbox: false,
+      message: session.message || 'Verification session started — complete the document and liveness check.',
     };
-    localStorage.setItem(LOCAL_STORAGE_VERIFICATIONS, JSON.stringify(list));
-  } catch (e) {
-    console.error(e);
-  }
-}
-
-function getLocalVerification(walletAddress) {
-  try {
-    const list = JSON.parse(localStorage.getItem(LOCAL_STORAGE_VERIFICATIONS) || '{}');
-    return list[walletAddress.toLowerCase()] || null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Rigorous client-side verification enforcement:
- * Requires valid Kenyan ID OCR match. Will NEVER auto-approve a blank or wrong document.
- */
-function runSecureClientVerification({ nationalId, fullName, walletAddress, ocrResult, idFrontBase64 }) {
-  if (!idFrontBase64) {
+  } catch (err) {
     return {
       success: false,
-      status: 'REJECTED',
-      message: 'Front photo of Kenyan National ID is missing.',
+      status: 'ERROR',
+      message: err.message || 'Identity verification service unavailable. Please try again.',
     };
   }
-
-  // Check OCR verification result strictly
-  if (!ocrResult || !ocrResult.isValid) {
-    const errorMsg = ocrResult?.summary || 'The uploaded document does not match an authentic Kenyan National ID.';
-    const result = {
-      success: false,
-      status: 'REJECTED',
-      message: errorMsg,
-    };
-    saveLocalVerification(walletAddress, result);
-    return result;
-  }
-
-  // If OCR passed and matched ID number & Name:
-  const jobId = `KE-OCR-${Date.now()}`;
-  const result = {
-    success: true,
-    jobId,
-    status: 'VERIFIED',
-    message: 'National ID verified successfully: Document authenticity and details confirmed.',
-  };
-
-  saveLocalVerification(walletAddress, result);
-  return result;
-}
-
-const smileIdService = {
-  verifyVoterIdentity,
-  checkSmileVerificationStatus,
-  subscribeToVerificationStatus,
 };
 
-export default smileIdService;
+export default {
+  startIdentityVerification,
+  subscribeVerificationStatus,
+  getVerificationStatus,
+  checkSmileVerificationStatus,
+  verifyVoterIdentity,
+};
