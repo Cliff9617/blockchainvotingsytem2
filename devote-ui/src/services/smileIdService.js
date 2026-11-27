@@ -212,8 +212,15 @@ export const verifyVoterIdentity = async ({
   nationalId,
   voterSecret,
   idType = 'KE_NATIONAL_ID',
+  existingSession = null,
 }) => {
   try {
+    if (existingSession && existingSession.smileJobId) {
+      // Reuse the session already started by the guided verification flow.
+      return existingSession.sandbox
+        ? { success: true, status: 'PENDING_REVIEW', smileJobId: existingSession.smileJobId, sandbox: true, message: 'Sandbox mode — no identity check is performed.' }
+        : { success: true, status: 'VERIFICATION_STARTED', smileJobId: existingSession.smileJobId, sandbox: false, message: 'Verification session already started — complete the document and liveness check.' };
+    }
     const session = await startIdentityVerification({ electionId, nationalId, voterSecret, idType });
 
     if (session.sandbox) {

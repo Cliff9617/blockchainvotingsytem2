@@ -10,6 +10,7 @@ import {
   checkFacePosition,
 } from '../utils/faceDetection';
 import { verifyVoterIdentity } from '../services/smileIdService';
+import SmileVerification from '../components/SmileVerification';
 import { ShieldCheckIcon, ClockIcon, InfoIcon } from '../components/common/Icons';
 import { runOcrOnImage, verifyKenyanIdDocument } from '../utils/kenyanIdOcr';
 import { compressAndResizeImage } from '../utils/imageOptimizer';
@@ -34,6 +35,8 @@ const RegistrationPage = ({
     confirmPin: '',
   });
   const [personalErrors, setPersonalErrors] = useState({});
+  const [identityVerified, setIdentityVerified] = useState(false);
+  const [smileSession, setSmileSession] = useState(null);
   const [smileVerificationState, setSmileVerificationState] = useState(null);
 
   // Step 2: Voting Area
@@ -745,6 +748,9 @@ const RegistrationPage = ({
           nationalId: personalDetails.nationalId,
           voterSecret: personalDetails.pin,
           idType: 'KE_NATIONAL_ID',
+          // Reuse the session the guided verification component already
+          // started (same commitment) instead of minting a second one.
+          existingSession: smileSession || undefined,
         });
         console.log('[RegistrationPage] Identity session result:', smileResult);
       } catch (smileErr) {
@@ -1192,7 +1198,28 @@ const RegistrationPage = ({
         {currentStep === 3 && (
           <div className="bg-white rounded-xl shadow-md p-8">
             <h2 className="text-2xl font-bold text-gray-900 mb-1">National ID & Facial Verification</h2>
-            <p className="text-gray-500 mb-6 text-sm">Supports both 2nd Gen Kenyan National IDs and 3rd Gen Maisha Cards. The ID number on the front is automatically scanned and matched.</p>
+            <p className="text-gray-500 mb-6 text-sm">Supports both 2nd Gen Kenyan National IDs and 3rd Gen Maisha Cards.</p>
+
+            {/* Guided verification: document scan + liveness challenge + face match.
+                Live mode runs the full provider check; sandbox mode shows an
+                honest simulation state. The manual capture below remains as
+                the data-entry helper and fallback. */}
+            <div className="mb-8">
+              <SmileVerification
+                electionId="1"
+                nationalId={personalDetails.nationalId}
+                voterSecret={personalDetails.pin}
+                idType="KE_NATIONAL_ID"
+                onVerified={() => setIdentityVerified(true)}
+                onReview={() => setIdentityVerified(false)}
+                onSession={setSmileSession}
+              />
+              {identityVerified && (
+                <p className="mt-2 text-xs text-green-700 font-medium">
+                  Identity verification complete — your details were matched to your document.
+                </p>
+              )}
+            </div>
 
             <div className="space-y-6">
               {/* ID Photos (Front & Back) */}

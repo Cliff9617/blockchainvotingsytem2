@@ -84,12 +84,12 @@ const SmileVerification = ({
   captureModes = ["camera", "upload"], // laptop users upload; phone users capture
   onVerified,
   onReview,
+  onSession,
   onError,
   className = "",
 }) => {
   const [state, setState] = useState(STATES.IDLE);
   const [message, setMessage] = useState("");
-  const [session, setSession] = useState(null);
   const unsubscribeRef = useRef(null);
 
   const stopListening = useCallback(() => {
@@ -136,7 +136,9 @@ const SmileVerification = ({
     setMessage("");
     try {
       const s = await startIdentityVerification({ electionId, nationalId, voterSecret, idType });
-      setSession(s);
+      // Lift the session so the caller (registration submit) can reuse it
+      // instead of minting a second, divergent commitment.
+      if (onSession) onSession({ smileJobId: s.smileJobId, sandbox: s.sandbox, commitment: s.commitment });
 
       // Subscribe to the authoritative disposition IMMEDIATELY (before any
       // UI step) so a fast verdict can never be missed.
@@ -190,7 +192,7 @@ const SmileVerification = ({
       setMessage(err.message || "Identity verification could not be started.");
       if (onError) onError(err);
     }
-  }, [electionId, nationalId, voterSecret, idType, idSelection, captureModes, applyDisposition, onError]);
+  }, [electionId, nationalId, voterSecret, idType, idSelection, captureModes, applyDisposition, onError, onSession]);
 
   const icon = {
     [STATES.VERIFIED]: <CheckCircleIcon className="w-8 h-8 text-green-600" />,
@@ -213,7 +215,7 @@ const SmileVerification = ({
               "You'll capture (or upload) your ID document, then complete a short liveness check — turn your head right, then left — and we compare your face to the document photo."}
             {state === STATES.CONNECTING && "Starting a secure verification session…"}
             {state === STATES.CAPTURING && "Complete the on-screen steps: scan the front and back of your document, then follow the liveness prompt."}
-            {state === STATES.VERIFYING && message || "Waiting for the verification verdict…"}
+            {state === STATES.VERIFYING ? (message || "Waiting for the verification verdict…") : ""}
             {(state === STATES.VERIFIED || state === STATES.REVIEW || state === STATES.BLOCKED || state === STATES.ERROR) &&
               (message || "Verification recorded.")}
           </p>
