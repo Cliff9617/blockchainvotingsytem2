@@ -39,7 +39,7 @@ const AIVoterAssistant = ({
     {
       id: 1,
       type: 'bot',
-      text: "Hello! I'm the DeVote AI Assistant. I'm here to help you with voting, registration, MetaMask, eligibility, and any questions about our blockchain voting system. I can also explain Kenyan civic education topics like IEBC, democratic rights, and the election process. How can I assist you today?",
+      text: "Hello! I'm the DeVote Help Assistant. I'm here to help you with voting, registration, MetaMask, eligibility, and any questions about our blockchain voting system. I can also explain Kenyan civic education topics like IEBC, democratic rights, and the election process. How can I assist you today?",
       timestamp: new Date()
     }
   ]);
@@ -190,7 +190,7 @@ const AIVoterAssistant = ({
                 </svg>
               </div>
               <div className="ai-chat-title">
-                <h3>DeVote AI Assistant</h3>
+                <h3>DeVote Help Assistant</h3>
                 <p>DeVote help, civic education & election awareness</p>
               </div>
             </div>
@@ -367,7 +367,7 @@ const AIVoterAssistant = ({
       <button 
         className={`ai-toggle-button ${isOpen ? 'open' : ''}`}
         onClick={() => setIsOpen(!isOpen)}
-        aria-label={isOpen ? 'Close assistant' : 'Open AI assistant'}
+        aria-label={isOpen ? 'Close assistant' : 'Open assistant'}
         aria-expanded={isOpen}
       >
         {isOpen ? (
@@ -380,7 +380,7 @@ const AIVoterAssistant = ({
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
             </svg>
-            <span className="ai-toggle-label">AI Help</span>
+            <span className="ai-toggle-label">Help</span>
           </>
         )}
       </button>

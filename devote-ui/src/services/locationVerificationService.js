@@ -1,13 +1,13 @@
 /**
- * Location Verification Service (IP Geolocation + Browser GPS + Kenyan 47-County Mapping)
+ * Location Verification Service
+ * High-Accuracy Browser GPS + OpenStreetMap Nominatim Reverse Geocoding
+ * + Server/Client IP Geolocation + Kenyan 47-County Mapping.
  *
  * Supports out-of-county voters: e.g. a Kenyan whose National ID back reads
  * "District of Birth / Place of Issue: Mombasa" but who currently resides and
- * is registering/voting from Mandera. Confirms current physical presence via
- * IP geolocation and/or browser GPS coordinates.
+ * is registering/voting from Mandera.
  */
 
-// Approximate centroids (lat, lng) for all 47 Kenyan Counties
 const KENYA_COUNTY_CENTROIDS = [
   { county: 'Mombasa', lat: -4.0435, lng: 39.6682 },
   { county: 'Kwale', lat: -4.1737, lng: 39.4606 },
@@ -60,11 +60,20 @@ const KENYA_COUNTY_CENTROIDS = [
 
 const TOWN_TO_COUNTY = {
   nairobi: 'Nairobi',
+  westlands: 'Nairobi',
+  kibera: 'Nairobi',
+  kasarani: 'Nairobi',
+  embakasi: 'Nairobi',
   mombasa: 'Mombasa',
+  nyali: 'Mombasa',
+  likoni: 'Mombasa',
+  changamwe: 'Mombasa',
   mandera: 'Mandera',
   elwak: 'Mandera',
   takaba: 'Mandera',
   rhamu: 'Mandera',
+  banisa: 'Mandera',
+  lafey: 'Mandera',
   kisumu: 'Kisumu',
   nakuru: 'Nakuru',
   naivasha: 'Nakuru',
@@ -72,6 +81,8 @@ const TOWN_TO_COUNTY = {
   thika: 'Kiambu',
   ruiru: 'Kiambu',
   kikuyu: 'Kiambu',
+  juja: 'Kiambu',
+  limuru: 'Kiambu',
   malindi: 'Kilifi',
   kilifi: 'Kilifi',
   garissa: 'Garissa',
@@ -88,6 +99,9 @@ const TOWN_TO_COUNTY = {
   kericho: 'Kericho',
   narok: 'Narok',
   kajiado: 'Kajiado',
+  kitengela: 'Kajiado',
+  ongata: 'Kajiado',
+  ngong: 'Kajiado',
   kitui: 'Kitui',
   lamu: 'Lamu',
   voi: 'Taita Taveta',
@@ -103,6 +117,8 @@ const TOWN_TO_COUNTY = {
   migori: 'Migori',
   homabay: 'Homa Bay',
   'homa bay': 'Homa Bay',
+  'murang\'a': 'Muranga',
+  muranga: 'Muranga',
 };
 
 function haversineKm(lat1, lon1, lat2, lon2) {
@@ -120,7 +136,6 @@ export function mapCoordinatesToKenyanCounty(lat, lng) {
   if (typeof lat !== 'number' || typeof lng !== 'number' || Number.isNaN(lat) || Number.isNaN(lng)) {
     return null;
   }
-  // Rough bounding box for Kenya: lat -4.9 to 5.5, lng 33.8 to 42.0
   if (lat < -5.2 || lat > 5.8 || lng < 33.5 || lng > 42.2) {
     return null;
   }
@@ -138,15 +153,58 @@ export function mapCoordinatesToKenyanCounty(lat, lng) {
 
 export function normalizeCountyName(text) {
   if (!text) return null;
-  const clean = String(text).toLowerCase().replace(/county|district|sub-county/gi, '').trim();
+  const clean = String(text)
+    .toLowerCase()
+    .replace(/county|district|sub-county|municipality|town|city/gi, '')
+    .replace(/['’]/g, '')
+    .trim();
+
   if (TOWN_TO_COUNTY[clean]) return TOWN_TO_COUNTY[clean];
+  for (const c of KENYA_COUNTY_CENTROIDS) {
+    const lc = c.county.toLowerCase();
+    if (clean === lc || clean.includes(lc)) return c.county;
+  }
   for (const [town, county] of Object.entries(TOWN_TO_COUNTY)) {
     if (clean.includes(town)) return county;
   }
-  for (const c of KENYA_COUNTY_CENTROIDS) {
-    if (clean.includes(c.county.toLowerCase())) return c.county;
-  }
   return null;
+}
+
+/**
+ * Reverse geocode exact lat/lng via OpenStreetMap Nominatim for accurate
+ * town, sub-county, and county resolution. Falls back to centroid mapping.
+ */
+export async function reverseGeocodeCoordinates(lat, lng) {
+  const centroidCounty = mapCoordinatesToKenyanCounty(lat, lng);
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=10&addressdetails=1`;
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
+    const data = await res.json();
+    const addr = data.address || {};
+    const rawCounty = addr.county || addr.state || addr.region || addr.city || '';
+    const town = addr.town || addr.city || addr.village || addr.suburb || addr.county || null;
+    const resolvedCounty =
+      normalizeCountyName(rawCounty) ||
+      normalizeCountyName(town) ||
+      centroidCounty;
+
+    return {
+      county: resolvedCounty,
+      town,
+      countryCode: (addr.country_code || '').toUpperCase() || null,
+      displayName: data.display_name || null,
+    };
+  } catch {
+    return {
+      county: centroidCounty,
+      town: null,
+      countryCode: centroidCounty ? 'KE' : null,
+      displayName: null,
+    };
+  }
 }
 
 /**
@@ -208,7 +266,7 @@ export async function detectIpLocation() {
 }
 
 /**
- * Request browser GPS geolocation (requires explicit user permission).
+ * Request high-accuracy browser GPS geolocation + reverse geocode exact county/town.
  */
 export function requestGpsLocation() {
   return new Promise((resolve) => {
@@ -216,16 +274,19 @@ export function requestGpsLocation() {
       return resolve({ available: false, reason: 'Geolocation not supported by this browser.' });
     }
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const { latitude, longitude, accuracy } = pos.coords;
-        const gpsCounty = mapCoordinatesToKenyanCounty(latitude, longitude);
+        const geo = await reverseGeocodeCoordinates(latitude, longitude);
         resolve({
           available: true,
           source: 'browser_gps',
-          latitude: Number(latitude.toFixed(4)),
-          longitude: Number(longitude.toFixed(4)),
+          latitude: Number(latitude.toFixed(5)),
+          longitude: Number(longitude.toFixed(5)),
           accuracyMeters: Math.round(accuracy || 0),
-          gpsCounty,
+          gpsCounty: geo.county,
+          gpsTown: geo.town,
+          countryCode: geo.countryCode,
+          displayName: geo.displayName,
         });
       },
       (err) => {
@@ -234,7 +295,7 @@ export function requestGpsLocation() {
           reason: err.message || 'Location permission was denied.',
         });
       },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
     );
   });
 }
@@ -260,6 +321,7 @@ export function evaluateLocationConfirmation({ selectedCounty, idProvenance, ipL
       normalizeCountyName(selectedCounty) !== normalizeCountyName(idProvenanceCounty)
   );
 
+  // Prefer high-accuracy GPS over ISP IP (ISP IPs in Kenya often route via Nairobi)
   const activeCounty = gpsLocation?.gpsCounty || ipLocation?.detectedCounty || null;
   const normalizedSelected = normalizeCountyName(selectedCounty) || selectedCounty;
   const matchesSelectedCounty = Boolean(
@@ -267,7 +329,7 @@ export function evaluateLocationConfirmation({ selectedCounty, idProvenance, ipL
   );
 
   const inKenya =
-    Boolean(gpsLocation?.gpsCounty) ||
+    Boolean(gpsLocation?.gpsCounty || gpsLocation?.countryCode === 'KE') ||
     ipLocation?.ipCountryCode === 'KE' ||
     String(ipLocation?.ipCountry || '').toLowerCase() === 'kenya';
 
@@ -276,25 +338,31 @@ export function evaluateLocationConfirmation({ selectedCounty, idProvenance, ipL
 
   if (gpsLocation?.available && matchesSelectedCounty) {
     status = 'gps_confirmed';
+    const placeLabel = gpsLocation.gpsTown && gpsLocation.gpsTown !== selectedCounty
+      ? `${gpsLocation.gpsTown}, ${selectedCounty}`
+      : selectedCounty;
     summary = isOutOfCounty
-      ? `GPS & IP confirmed you are currently in ${selectedCounty} (ID issued in ${idProvenanceCounty}). Out-of-county voting eligibility verified.`
-      : `Current location confirmed in ${selectedCounty} via device GPS.`;
+      ? `Exact GPS confirmed you are in ${placeLabel} (ID issued in ${idProvenanceCounty}). Out-of-county voting eligibility verified.`
+      : `Exact GPS location confirmed in ${placeLabel}.`;
+  } else if (gpsLocation?.available && gpsLocation?.gpsCounty && !matchesSelectedCounty) {
+    status = 'gps_mismatch';
+    summary = `Device GPS detects ${gpsLocation.gpsTown ? `${gpsLocation.gpsTown}, ` : ''}${gpsLocation.gpsCounty}, which differs from your selected voting county (${selectedCounty}). Flagged for review.`;
   } else if (ipLocation?.available && matchesSelectedCounty) {
     status = 'ip_confirmed';
     summary = isOutOfCounty
       ? `IP location confirmed in ${selectedCounty} (ID issued in ${idProvenanceCounty}). Out-of-county voting eligibility verified.`
-      : `Current location confirmed in ${selectedCounty} via IP address (${ipLocation.ipCity || ipLocation.ipRegion}).`;
+      : `Current location confirmed in ${selectedCounty} via IP (${ipLocation.ipCity || ipLocation.ipRegion}).`;
   } else if (inKenya && ipLocation?.available) {
     status = 'kenya_ip_routed';
-    summary = `Your IP currently routes via ${ipLocation.ipCity || ipLocation.ipRegion || 'Kenya'} (common on Kenyan mobile networks).${
+    summary = `Your network IP routes through ${ipLocation.ipCity || ipLocation.ipRegion || 'Nairobi'} (normal for Kenyan mobile/ISP networks).${
       isOutOfCounty ? ` Your ID shows ${idProvenanceCounty} while you selected ${selectedCounty}.` : ''
-    } Click "Verify Exact GPS Location" to confirm you are in ${selectedCounty}.`;
+    } Allow GPS location access to confirm exact presence in ${selectedCounty}.`;
   } else if (ipLocation?.available && !inKenya) {
     status = 'outside_kenya';
-    summary = `IP detected outside Kenya (${ipLocation.ipCountry || 'Unknown'}). Flagged for IEBC officer review.`;
+    summary = `IP detected outside Kenya (${ipLocation.ipCountry || 'Unknown'}). Allow GPS or proceed for IEBC officer review.`;
   } else {
     status = 'unavailable';
-    summary = 'Could not auto-detect IP location. You can confirm using device GPS or proceed to officer review.';
+    summary = 'Could not auto-detect IP location. Click "Verify Exact GPS Location" to confirm your county.';
   }
 
   return {
@@ -304,10 +372,13 @@ export function evaluateLocationConfirmation({ selectedCounty, idProvenance, ipL
     selectedCounty,
     idProvenanceCounty,
     detectedCounty: activeCounty,
+    detectedTown: gpsLocation?.gpsTown || ipLocation?.ipCity || null,
     ipCity: ipLocation?.ipCity || null,
     ipRegion: ipLocation?.ipRegion || null,
     ipCountry: ipLocation?.ipCountry || null,
     gpsCounty: gpsLocation?.gpsCounty || null,
+    gpsTown: gpsLocation?.gpsTown || null,
+    gpsAccuracyMeters: gpsLocation?.accuracyMeters ?? null,
     gpsVerified: Boolean(gpsLocation?.available && gpsLocation?.gpsCounty),
     summary,
   };
@@ -316,6 +387,7 @@ export function evaluateLocationConfirmation({ selectedCounty, idProvenance, ipL
 const locationVerificationService = {
   detectIpLocation,
   requestGpsLocation,
+  reverseGeocodeCoordinates,
   evaluateLocationConfirmation,
   mapCoordinatesToKenyanCounty,
   normalizeCountyName,

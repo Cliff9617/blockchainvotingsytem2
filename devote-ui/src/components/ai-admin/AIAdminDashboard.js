@@ -64,7 +64,7 @@ const AIAdminDashboard = ({
       <div className="ai-admin-dashboard">
         <div className="ai-dashboard-loading">
           <div className="ai-loading-spinner"></div>
-          <p>Loading AI insights...</p>
+          <p>Loading election insights...</p>
         </div>
       </div>
     );
@@ -85,8 +85,8 @@ const AIAdminDashboard = ({
             </svg>
           </div>
           <div>
-            <h2>DeVote AI Admin Insights</h2>
-            <p className="ai-dashboard-subtitle">Election Intelligence Dashboard</p>
+            <h2>DeVote Automated Election Insights</h2>
+            <p className="ai-dashboard-subtitle">Automated Analytics Dashboard</p>
           </div>
         </div>
         <div className="ai-dashboard-actions">
@@ -224,7 +224,7 @@ const AIAdminDashboard = ({
         )}
       </div>
 
-      {/* AI Election Summary */}
+      {/* Automated Election Summary */}
       <div className="ai-summary-card">
         <div className="ai-summary-header">
           <div className="ai-summary-icon">
@@ -232,7 +232,7 @@ const AIAdminDashboard = ({
               <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
             </svg>
           </div>
-          <h3>AI Election Summary</h3>
+          <h3>Automated Election Summary</h3>
         </div>
         <div className="ai-summary-content">
           <p>{summary}</p>
@@ -249,7 +249,7 @@ const AIAdminDashboard = ({
               <line x1="12" y1="8" x2="12.01" y2="8"></line>
             </svg>
           </div>
-          <h3>AI Recommendations</h3>
+          <h3>Automated Recommendations</h3>
         </div>
         <div className="ai-recommendations-list">
           {recommendations.map((rec, index) => {

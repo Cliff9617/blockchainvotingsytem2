@@ -45,6 +45,8 @@ describe('Kenyan ID OCR & Name Extraction', () => {
     expect(res.idNumberMatched).toBe(true);
     expect(res.nameMatched).toBe(true);
     expect(res.extractedName).toBe('AMINA HASSAN MOHAMED');
+    expect(res.extractedSurname).toBe('MOHAMED');
+    expect(res.extractedGivenNames).toBe('AMINA HASSAN');
     expect(res.homeAreaAtIssue.districtOfBirth).toBe('MOMBASA');
   });
 

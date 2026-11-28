@@ -129,7 +129,7 @@ const AIIntegrityMonitor = ({ onRefresh }) => {
       <div className="ai-integrity-monitor">
         <div className="ai-integrity-loading">
           <div className="ai-integrity-spinner"></div>
-          <p>Running AI integrity checks...</p>
+          <p>Running integrity checks...</p>
         </div>
       </div>
     );
@@ -146,9 +146,9 @@ const AIIntegrityMonitor = ({ onRefresh }) => {
             </svg>
           </div>
           <div>
-            <h2>DeVote AI Integrity Monitor</h2>
+            <h2>DeVote Integrity Monitor</h2>
             <p className="ai-integrity-subtitle">
-              AI-style anomaly detection for registration and voting integrity
+              Rule-based anomaly detection (advisory) for registration and voting integrity
             </p>
           </div>
         </div>

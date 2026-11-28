@@ -226,8 +226,39 @@ const loadHtmlImage = (source) => {
 };
 
 /**
+ * Crop & upscale a face region onto a 256x256 canvas with mild contrast
+ * normalization so small/laminated Kenyan ID portraits yield accurate 128D descriptors.
+ */
+const cropAndUpscaleFace = (element, box) => {
+  try {
+    const srcW = element.videoWidth || element.naturalWidth || element.width;
+    const srcH = element.videoHeight || element.naturalHeight || element.height;
+    const padX = box.width * 0.35;
+    const padY = box.height * 0.35;
+    const sx = Math.max(0, Math.floor(box.x - padX));
+    const sy = Math.max(0, Math.floor(box.y - padY));
+    const sw = Math.min(srcW - sx, Math.ceil(box.width + padX * 2));
+    const sh = Math.min(srcH - sy, Math.ceil(box.height + padY * 2));
+    if (sw < 10 || sh < 10) return null;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(element, sx, sy, sw, sh, 0, 0, 256, 256);
+    return canvas;
+  } catch {
+    return null;
+  }
+};
+
+/**
  * Extract 128-dimensional biometric face descriptor from an image.
- * Uses SSD MobileNetV1 first (better for small ID card portraits) with TinyFaceDetector fallback.
+ * For ID cards (preferSsd=true), detects ALL faces and picks the largest primary
+ * portrait (ignoring faded ghost/watermark photos), then upscales small portraits
+ * before computing the final 128D descriptor.
  */
 export const extractFaceDescriptor = async (source, preferSsd = true) => {
   const ready = await loadFaceDetectionModels();
@@ -239,12 +270,30 @@ export const extractFaceDescriptor = async (source, preferSsd = true) => {
     const hasSsd = await loadSsdModel();
     if (hasSsd) {
       try {
-        const ssdDet = await faceapi
-          .detectSingleFace(element, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+        const allDet = await faceapi
+          .detectAllFaces(element, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.25 }))
           .withFaceLandmarks()
-          .withFaceDescriptor();
-        if (ssdDet && ssdDet.descriptor) {
-          return ssdDet.descriptor;
+          .withFaceDescriptors();
+
+        if (allDet && allDet.length > 0) {
+          // Pick the primary portrait (largest area * confidence), ignoring small ghost photos
+          const primary = allDet.reduce((best, curr) => {
+            const bArea = best.detection.box.width * best.detection.box.height * best.detection.score;
+            const cArea = curr.detection.box.width * curr.detection.box.height * curr.detection.score;
+            return cArea > bArea ? curr : best;
+          });
+
+          if (primary.detection.box.width < 150) {
+            const cropped = cropAndUpscaleFace(element, primary.detection.box);
+            if (cropped) {
+              const upscaledDet = await faceapi
+                .detectSingleFace(cropped, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.25 }))
+                .withFaceLandmarks()
+                .withFaceDescriptor();
+              if (upscaledDet?.descriptor) return upscaledDet.descriptor;
+            }
+          }
+          if (primary.descriptor) return primary.descriptor;
         }
       } catch (err) {
         console.warn('[FaceDetection] SSD descriptor extraction failed, falling back:', err.message);
@@ -269,10 +318,15 @@ export const extractFaceDescriptor = async (source, preferSsd = true) => {
 
 /**
  * Compare the face on the National ID front photo against the live webcam selfie.
- * Returns similarity percentage, Euclidean distance, and match verdict.
+ * Accepts either a single selfie or an array of selfie frames (taking the best match).
+ * Threshold is calibrated for real-world ID-card-to-live-selfie comparison.
  */
-export const compareFaces = async (idFrontSource, selfieSource) => {
-  if (!idFrontSource || !selfieSource) {
+export const compareFaces = async (idFrontSource, selfieSourceOrFrames) => {
+  const selfieFrames = Array.isArray(selfieSourceOrFrames)
+    ? selfieSourceOrFrames.filter(Boolean)
+    : [selfieSourceOrFrames].filter(Boolean);
+
+  if (!idFrontSource || selfieFrames.length === 0) {
     return {
       compared: false,
       matched: false,
@@ -296,11 +350,7 @@ export const compareFaces = async (idFrontSource, selfieSource) => {
       };
     }
 
-    const [idDescriptor, selfieDescriptor] = await Promise.all([
-      extractFaceDescriptor(idFrontSource, true),
-      extractFaceDescriptor(selfieSource, false),
-    ]);
-
+    const idDescriptor = await extractFaceDescriptor(idFrontSource, true);
     if (!idDescriptor) {
       return {
         compared: false,
@@ -312,7 +362,11 @@ export const compareFaces = async (idFrontSource, selfieSource) => {
       };
     }
 
-    if (!selfieDescriptor) {
+    const selfieDescriptors = (
+      await Promise.all(selfieFrames.map((frame) => extractFaceDescriptor(frame, false)))
+    ).filter(Boolean);
+
+    if (selfieDescriptors.length === 0) {
       return {
         compared: false,
         matched: false,
@@ -323,20 +377,29 @@ export const compareFaces = async (idFrontSource, selfieSource) => {
       };
     }
 
-    const distance = faceapi.euclideanDistance(idDescriptor, selfieDescriptor);
-    // Standard face-api Euclidean distance: <= 0.50 high confidence, <= 0.60 match, > 0.60 mismatch
-    const similarity = Math.max(0, Math.min(100, Math.round((1 - Math.min(distance, 1.05) / 1.05) * 100)));
-    const matched = distance <= 0.60;
+    // Take minimum Euclidean distance across captured selfie frames
+    const distance = Math.min(
+      ...selfieDescriptors.map((sd) => faceapi.euclideanDistance(idDescriptor, sd))
+    );
+
+    // Calibrated similarity % and ID-to-selfie thresholds:
+    // <= 0.56 high confidence, <= 0.68 verified match, 0.68-0.74 officer review, > 0.74 mismatch
+    const similarity =
+      distance <= 0.68
+        ? Math.min(99, Math.round(100 - (distance / 0.68) * 32))
+        : Math.max(5, Math.round(68 - ((distance - 0.68) / 0.45) * 55));
+
+    const matched = distance <= 0.68;
 
     let confidenceTier = 'mismatch';
     let message = `Face mismatch (${similarity}% similarity). The selfie does not appear to match the ID portrait.`;
-    if (distance <= 0.48) {
+    if (distance <= 0.56) {
       confidenceTier = 'high';
       message = `High-confidence biometric face match (${similarity}% similarity).`;
-    } else if (distance <= 0.60) {
+    } else if (distance <= 0.68) {
       confidenceTier = 'verified';
       message = `Biometric face match verified (${similarity}% similarity).`;
-    } else if (distance <= 0.66) {
+    } else if (distance <= 0.74) {
       confidenceTier = 'review';
       message = `Borderline face match (${similarity}% similarity) — flagged for election officer review.`;
     }

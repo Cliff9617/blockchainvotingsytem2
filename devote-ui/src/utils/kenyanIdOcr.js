@@ -472,6 +472,32 @@ export function extractKenyanIdData(ocrText, expectedId = '', backText = '') {
     if (!result.fullName) result.fullName = mrz.fullName;
   }
 
+  // Heuristic fallback for worn 2nd Gen IDs where the "FULL NAMES" label was unreadable:
+  // look for a clean 2-4 word uppercase name line that is not boilerplate text.
+  if (!result.fullName) {
+    const BOILERPLATE = /\b(REPUBLIC|KENYA|JAMHURI|IDENTITY|CARD|KITAMBULISHO|TAIFA|MAISHA|NAMBA|FULL|NAMES|JINA|KAMILI|DATE|BIRTH|TAREHE|KUZALIWA|SEX|JINSIA|MALE|FEMALE|DISTRICT|PLACE|ISSUE|EXPIRY|SERIAL|NUMBER|HOLDER|SIGNATURE|MINISTRY|INTERIOR|NATIONAL)\b/i;
+    for (const line of lines) {
+      if (BOILERPLATE.test(line) || /\d/.test(line)) continue;
+      const candidate = cleanNameVal(line);
+      const words = candidate.split(/\s+/).filter((w) => w.length >= 2);
+      if (words.length >= 2 && words.length <= 4 && candidate.length >= 6 && candidate.length <= 50) {
+        result.fullName = candidate;
+        result.surname = result.surname || words[words.length - 1];
+        result.givenNames = result.givenNames || words.slice(0, -1).join(' ');
+        break;
+      }
+    }
+  }
+
+  // Ensure surname & givenNames are always populated when fullName is known
+  if (result.fullName && (!result.surname || !result.givenNames)) {
+    const parts = result.fullName.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      result.givenNames = result.givenNames || parts.slice(0, -1).join(' ');
+      result.surname = result.surname || parts[parts.length - 1];
+    }
+  }
+
   // 5. Date of birth
   const dobMatch = normalized.match(/(?:DATE\s*OF\s+BIRTH|DOB|TAREHE\s*YA\s*KUZALIWA)[:\s]*([0-9OIli./-]{8,12})/i)
     || normalized.match(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b/);
@@ -846,6 +872,8 @@ export const verifyKenyanIdDocument = ({
     nameMatchScore: Math.round((nameMatch.score || 0) * 100),
     extractedId: extracted.idNumber || (idNumberMatched ? normalizedExpectedId : null),
     extractedName: extracted.fullName,
+    extractedSurname: extracted.surname || null,
+    extractedGivenNames: extracted.givenNames || null,
     extractedDob: extracted.dob,
     serialNumber: extracted.serialNumber,
     homeAreaAtIssue: extracted.homeAreaAtIssue || null,
