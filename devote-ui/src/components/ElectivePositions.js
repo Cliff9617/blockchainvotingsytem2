@@ -94,34 +94,25 @@ const PositionCard = ({ position, level, seats, delay }) => {
 
 const ElectivePositions = () => {
   const positions = [
-    { position: 'President', level: 'National', seats: '1' },
-    { position: 'Governor', level: 'County', seats: '47' },
-    { position: 'Senator', level: 'County', seats: '47' },
-    { position: 'Woman Representative', level: 'County', seats: '47' },
-    { position: 'Member of Parliament', level: 'Constituency', seats: '290' },
-    { position: 'Member of County Assembly', level: 'Ward', seats: '1,450' },
+    { position: 'President', level: 'National Level', seats: '1' },
+    { position: 'Governor', level: 'County Level', seats: '47' },
+    { position: 'Senator', level: 'County Level', seats: '47' },
+    { position: 'Woman Representative', level: 'County Level', seats: '47' },
+    { position: 'Member of Parliament', level: 'Constituency Level', seats: '290' },
+    { position: 'Member of County Assembly', level: 'Ward Level', seats: '1,450' },
   ];
 
   return (
-    <section id="positions" className="py-24 bg-[#F6FAF7] border-y border-dark-green-100/70">
+    <section id="positions" className="py-20 bg-white">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <Reveal>
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-14">
-            <div className="max-w-2xl">
-              <p className="text-[11px] uppercase tracking-[0.2em] font-semibold text-dark-green-600 mb-3">
-                Six-Tier Ballot
-              </p>
-              <h2 className="font-display text-3xl md:text-4xl font-bold text-dark-green-900 mb-3">
-                6 Elective Positions
-              </h2>
-              <p className="text-base md:text-lg text-gray-600">
-                Every eligible Kenyan votes across six constitutional offices, from national leadership to ward representation.
-              </p>
-            </div>
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white border border-dark-green-100 text-xs font-semibold text-dark-green-800 shadow-sm self-start">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              <span>1,882 Total Seats Nationwide</span>
-            </div>
+          <div className="text-center mb-12">
+            <h2 className="font-display text-3xl md:text-4xl font-bold text-dark-green-800 mb-4">
+              6 Elective Positions
+            </h2>
+            <p className="text-lg text-gray-600 max-w-2xl mx-auto">
+              Every eligible Kenyan votes for six positions, from national to grassroots level.
+            </p>
           </div>
         </Reveal>
 
