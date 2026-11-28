@@ -273,31 +273,36 @@ const VerifyVotePage = ({ account, contract, isConnected, electionEnded, onConne
   };
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-[#F6FAF7]">
       <Navbar
         onConnectWallet={onConnectWallet}
         isConnected={isConnected}
         account={account}
         onNavigate={onNavigate}
       />
-      {/* Header */}
-      <div className="bg-white shadow-sm border-b border-gray-200">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          <div className="text-center">
-            <h1 className="text-3xl font-bold text-gray-900 mb-2">
-              Vote Verification
-            </h1>
-            <p className="text-gray-600">
-              Verify that your vote was securely recorded on the blockchain
-            </p>
-          </div>
+      {/* Green Architectural Header */}
+      <div className="relative bg-gradient-to-br from-dark-green-800 via-dark-green-700 to-dark-green-900 text-white overflow-hidden">
+        <div
+          className="absolute inset-0 bg-cover bg-center opacity-70 pointer-events-none"
+          style={{ backgroundImage: "url('/images/hero-kenya-ballot.svg')" }}
+        />
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 relative z-10 text-center">
+          <p className="text-xs font-semibold uppercase tracking-widest text-green-300 mb-2">
+            Cryptographic Audit Trail
+          </p>
+          <h1 className="font-display text-3xl md:text-4xl font-bold text-white mb-2">
+            Vote Verification
+          </h1>
+          <p className="text-dark-green-100">
+            Verify that your vote was securely recorded on the blockchain
+          </p>
         </div>
       </div>
 
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Search Section */}
-        <div className="bg-white rounded-2xl shadow-soft border border-gray-200 p-6 mb-8">
-          <h2 className="text-xl font-bold text-gray-900 mb-4">
+        <div className="bg-white rounded-2xl shadow-lg border border-dark-green-100 p-6 mb-8 animate-slide-up">
+          <h2 className="font-display text-xl font-bold text-dark-green-900 mb-4">
             Enter Your Verification Details
           </h2>
           
@@ -306,7 +311,7 @@ const VerifyVotePage = ({ account, contract, isConnected, electionEnded, onConne
               onClick={() => { setSearchMode('id'); resetVerification(); }}
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
                 searchMode === 'id'
-                  ? 'bg-blue-600 text-white shadow-md'
+                  ? 'bg-dark-green-700 text-white shadow-md'
                   : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
               }`}
             >
@@ -316,7 +321,7 @@ const VerifyVotePage = ({ account, contract, isConnected, electionEnded, onConne
               onClick={() => { setSearchMode('tx'); resetVerification(); }}
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
                 searchMode === 'tx'
-                  ? 'bg-blue-600 text-white shadow-md'
+                  ? 'bg-dark-green-700 text-white shadow-md'
                   : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
               }`}
             >
@@ -333,16 +338,16 @@ const VerifyVotePage = ({ account, contract, isConnected, electionEnded, onConne
               placeholder={searchMode === 'id' 
                 ? 'Enter your Vote Verification ID (0x...)' 
                 : 'Enter your Transaction Hash (0x...)'}
-              className="flex-1 px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm font-mono"
+              className="flex-1 px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-dark-green-500 focus:border-dark-green-500 text-sm font-mono"
               disabled={isVerifying}
             />
             <button
               onClick={() => handleVerify()}
               disabled={isVerifying || !searchValue.trim()}
-              className={`px-6 py-3 rounded-xl text-sm font-semibold transition-all ${
+              className={`btn-editorial px-6 py-3 rounded-xl text-sm font-semibold transition-all ${
                 isVerifying || !searchValue.trim()
                   ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                  : 'bg-blue-600 text-white hover:bg-blue-700 shadow-md hover:shadow-lg'
+                  : 'bg-dark-green-700 text-white hover:bg-dark-green-800 shadow-md hover:shadow-lg'
               }`}
             >
               {isVerifying ? (

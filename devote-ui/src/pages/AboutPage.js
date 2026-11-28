@@ -1,6 +1,7 @@
 import React from 'react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import Reveal from '../components/common/Reveal';
 import {
   ShieldCheckIcon,
   EyeIcon,
@@ -31,7 +32,11 @@ const AboutPage = ({ onConnectWallet, isConnected, account, onNavigate }) => {
 
       {/* Hero Section */}
       <section className="relative bg-gradient-to-br from-dark-green-800 via-dark-green-700 to-dark-green-900 text-white py-20 overflow-hidden">
-        <div className="absolute inset-0 opacity-10">
+        <div
+          className="absolute inset-0 bg-cover bg-center opacity-75 pointer-events-none"
+          style={{ backgroundImage: "url('/images/hero-kenya-ballot.svg')" }}
+        />
+        <div className="absolute inset-0 opacity-10 pointer-events-none">
           <div className="absolute inset-0" style={{
             backgroundImage: 'radial-gradient(circle, #ffffff 1px, transparent 1px)',
             backgroundSize: '30px 30px'
@@ -302,8 +307,12 @@ const AboutPage = ({ onConnectWallet, isConnected, account, onNavigate }) => {
       </section>
 
       {/* Call to Action Section */}
-      <section className="py-20 bg-gradient-to-br from-dark-green-700 via-dark-green-800 to-dark-green-900 text-white">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+      <section className="py-20 bg-gradient-to-br from-dark-green-700 via-dark-green-800 to-dark-green-900 text-white relative overflow-hidden">
+        <div
+          className="absolute inset-0 bg-cover bg-center opacity-75 pointer-events-none"
+          style={{ backgroundImage: "url('/images/cta-democracy-bg.svg')" }}
+        />
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center relative z-10">
           <h2 className="text-3xl md:text-4xl font-bold mb-6">
             Ready to Learn More?
           </h2>

@@ -327,7 +327,7 @@ const ResultsPage = ({
     : { label: "Election not started", tone: "text-amber-700 bg-amber-50", dot: "bg-amber-500" };
 
   return (
-    <div className="min-h-screen bg-white flex flex-col">
+    <div className="min-h-screen bg-[#F6FAF7] flex flex-col">
       <Navbar
         onConnectWallet={onConnectWallet}
         isConnected={isConnected}
@@ -335,38 +335,41 @@ const ResultsPage = ({
         onNavigate={onNavigate}
       />
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-
-        {/* Header - single compact row */}
-        <header className="pt-10 pb-6 border-b border-gray-200">
+      {/* Green Architectural Banner Header */}
+      <header className="relative bg-gradient-to-br from-dark-green-800 via-dark-green-700 to-dark-green-900 text-white overflow-hidden">
+        <div
+          className="absolute inset-0 bg-cover bg-center opacity-70 pointer-events-none"
+          style={{ backgroundImage: "url('/images/cta-democracy-bg.svg')" }}
+        />
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-8 relative z-10">
           <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2 mb-2">
+              <div className="flex items-center gap-2 mb-3">
                 <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold ${electionStatus.tone}`}>
                   <span className={`w-1.5 h-1.5 rounded-full ${electionStatus.dot}`}></span>
                   {electionStatus.label}
                 </span>
-                <span className="text-xs text-blue-600 uppercase tracking-wide font-medium">
+                <span className="text-xs text-green-200 uppercase tracking-wide font-medium">
                   Live tally from {networkName} blockchain
                 </span>
               </div>
               <div className="flex items-center gap-3">
-                <span className="w-10 h-10 rounded-xl bg-dark-green-600 flex items-center justify-center flex-shrink-0">
-                  <BallotBoxIcon className="w-5 h-5 text-white" />
+                <span className="w-11 h-11 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center flex-shrink-0">
+                  <BallotBoxIcon className="w-5 h-5 text-green-300" />
                 </span>
-                <h1 className="text-3xl md:text-4xl font-bold text-gray-900 tracking-tight">
+                <h1 className="font-display text-3xl md:text-4xl font-bold text-white tracking-tight">
                   Election Results
                 </h1>
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <span className="text-xs text-gray-400">
+              <span className="text-xs text-green-200">
                 Updated {formatTime(lastUpdated)}
               </span>
               <button
                 onClick={handleRefresh}
                 disabled={resultsLoading}
-                className={`inline-flex items-center gap-2 border border-gray-200 text-gray-700 px-4 py-2 rounded-lg text-sm font-semibold hover:bg-gray-50 transition-colors ${
+                className={`btn-editorial inline-flex items-center gap-2 bg-white text-dark-green-800 px-4 py-2 rounded-lg text-sm font-semibold hover:bg-green-50 shadow-sm ${
                   resultsLoading ? "opacity-60 cursor-not-allowed" : ""
                 }`}
               >
@@ -378,20 +381,23 @@ const ResultsPage = ({
 
           {/* Area context - single quiet line */}
           {voter && (
-            <p className="mt-3 text-sm text-gray-500">
+            <p className="mt-4 text-sm text-green-100">
               Showing results for{" "}
-              <span className="font-medium text-gray-900">
+              <span className="font-semibold text-white">
                 {[voter.county, voter.constituency, voter.ward].filter(Boolean).join(" · ")}
               </span>
             </p>
           )}
           {!voter && (
-            <p className="mt-3 text-sm text-gray-500 inline-flex items-center gap-1.5">
-              <LockIcon className="w-3.5 h-3.5 text-blue-500" />
+            <p className="mt-4 text-sm text-green-100 inline-flex items-center gap-1.5">
+              <LockIcon className="w-3.5 h-3.5 text-green-300" />
               Showing national (Presidential) results. Sign in on the Vote page to see your county, constituency, and ward races.
             </p>
           )}
-        </header>
+        </div>
+      </header>
+
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
 
         {/* Stats - one tight band */}
         <section className="py-6">

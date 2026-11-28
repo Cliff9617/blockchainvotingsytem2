@@ -288,8 +288,14 @@ const VotePage = ({
 
       {/* ===== GATE CARD: Please Sign In to Vote ===== */}
       {shouldShowGateCard && (
-        <div className="min-h-[calc(100dvh-64px)] flex items-center justify-center px-4 py-6 sm:py-12">
-          <div className="bg-white rounded-2xl shadow-xl border border-gray-200 p-8 max-w-md w-full text-center">
+        <div
+          className="min-h-[calc(100dvh-64px)] flex items-center justify-center px-4 py-6 sm:py-12 relative overflow-hidden bg-gradient-to-br from-dark-green-900 via-dark-green-800 to-dark-green-700"
+        >
+          <div
+            className="absolute inset-0 bg-cover bg-center opacity-70 pointer-events-none"
+            style={{ backgroundImage: "url('/images/hero-kenya-ballot.svg')" }}
+          />
+          <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl border border-dark-green-100 p-8 max-w-md w-full text-center relative z-10 animate-slide-up">
             <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6">
               <svg
                 className="w-10 h-10 text-green-600"
@@ -325,12 +331,18 @@ const VotePage = ({
       {shouldShowLoginForm && (
         <div
           ref={loginSectionRef}
-          className="min-h-[calc(100dvh-64px)] flex items-center justify-center px-4 py-6 sm:py-12"
+          className="min-h-[calc(100dvh-64px)] flex items-center justify-center px-4 py-6 sm:py-12 relative overflow-hidden bg-[#F6FAF7]"
         >
-          <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-4xl w-full overflow-hidden">
+          <div className="bg-white rounded-2xl shadow-2xl border border-dark-green-100 max-w-4xl w-full overflow-hidden animate-slide-up">
             <div className="grid grid-cols-1 md:grid-cols-2">
               {/* Left: Info Panel (Dark Green) */}
-              <div className="bg-green-800 text-white p-8 md:p-10 flex flex-col justify-between">
+              <div
+                className="bg-gradient-to-br from-dark-green-800 via-dark-green-700 to-dark-green-900 text-white p-8 md:p-10 flex flex-col justify-between relative overflow-hidden"
+              >
+                <div
+                  className="absolute inset-0 bg-cover bg-center opacity-35 pointer-events-none"
+                  style={{ backgroundImage: "url('/images/cta-democracy-bg.svg')" }}
+                />
                 <div>
                   <h2 className="text-3xl font-bold mb-2">DeVote</h2>
                   <p className="text-green-200 text-lg mb-1">Kura Yako · Sauti Yako</p>

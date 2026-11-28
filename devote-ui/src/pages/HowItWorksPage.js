@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import Reveal from '../components/common/Reveal';
+import InteractiveBallotPreview from '../components/InteractiveBallotPreview';
 import {
   CheckIcon,
   BuildingIcon,
@@ -141,7 +143,11 @@ const HowItWorksPage = ({ onConnectWallet, isConnected, account, onNavigate }) =
 
       {/* Hero Section */}
       <section className="relative bg-gradient-to-br from-dark-green-800 via-dark-green-700 to-dark-green-900 text-white py-20 overflow-hidden">
-        <div className="absolute inset-0 opacity-10">
+        <div
+          className="absolute inset-0 bg-cover bg-center opacity-75 pointer-events-none"
+          style={{ backgroundImage: "url('/images/hero-kenya-ballot.svg')" }}
+        />
+        <div className="absolute inset-0 opacity-10 pointer-events-none">
           <div className="absolute inset-0" style={{
             backgroundImage: 'radial-gradient(circle, #ffffff 1px, transparent 1px)',
             backgroundSize: '30px 30px'
@@ -228,19 +234,25 @@ const HowItWorksPage = ({ onConnectWallet, isConnected, account, onNavigate }) =
       </section>
 
       {/* Ballot Section */}
-      <section className="py-20 bg-gray-50">
+      <section className="py-20 bg-[#F6FAF7]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-12">
-            <p className="text-xs font-semibold tracking-wide uppercase text-dark-green-600 mb-6">
-              The Ballot
-            </p>
-            <h2 className="text-3xl md:text-4xl font-bold text-dark-green-800 mb-4">
-              What Are You Voting For?
-            </h2>
-            <p className="text-lg text-gray-600 max-w-2xl mx-auto">
-              DeVote can support Kenya's six elective positions, from national leadership to ward representation.
-            </p>
-          </div>
+          <Reveal>
+            <div className="text-center mb-12">
+              <p className="text-xs font-semibold tracking-wide uppercase text-dark-green-600 mb-6">
+                The Ballot
+              </p>
+              <h2 className="font-display text-3xl md:text-4xl font-bold text-dark-green-800 mb-4">
+                What Are You Voting For?
+              </h2>
+              <p className="text-lg text-gray-600 max-w-2xl mx-auto">
+                DeVote can support Kenya&apos;s six elective positions, from national leadership to ward representation.
+              </p>
+            </div>
+          </Reveal>
+
+          <Reveal delay={80}>
+            <InteractiveBallotPreview />
+          </Reveal>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {positions.map((pos, index) => (
@@ -323,8 +335,12 @@ const HowItWorksPage = ({ onConnectWallet, isConnected, account, onNavigate }) =
       </section>
 
       {/* CTA Section */}
-      <section className="py-20 bg-gradient-to-br from-dark-green-700 via-dark-green-800 to-dark-green-900 text-white">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+      <section className="py-20 bg-gradient-to-br from-dark-green-700 via-dark-green-800 to-dark-green-900 text-white relative overflow-hidden">
+        <div
+          className="absolute inset-0 bg-cover bg-center opacity-75 pointer-events-none"
+          style={{ backgroundImage: "url('/images/cta-democracy-bg.svg')" }}
+        />
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center relative z-10">
           <h2 className="text-3xl md:text-4xl font-bold mb-6">
             Ready to Vote?
           </h2>
