@@ -74,6 +74,7 @@ const RegistrationPage = ({
 
   // Face detection, LinkedIn-style active liveness & biometric face match state
   const [faceDetectionReady, setFaceDetectionReady] = useState(false);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [faceDetectionError, setFaceDetectionError] = useState('');
   const [guidanceMessage, setGuidanceMessage] = useState('Look straight at the camera');
   const [livenessStage, setLivenessStage] = useState('center'); // 'center' | 'turn_right' | 'turn_left' | 'hold_still' | 'done'
@@ -332,7 +333,7 @@ const RegistrationPage = ({
     }
   };
 
-  // Auto-detect IP location when entering Step 2 or Step 3
+  // Auto-detect IP location when entering Step 2 or Step 3, and preload face models on Step 3
   useEffect(() => {
     if ((currentStep === 2 || currentStep === 3) && !ipLocation) {
       setIsCheckingLocation(true);
@@ -340,6 +341,9 @@ const RegistrationPage = ({
         .then((res) => setIpLocation(res))
         .catch(() => {})
         .finally(() => setIsCheckingLocation(false));
+    }
+    if (currentStep === 3 && !isFaceDetectionAvailable()) {
+      loadFaceDetectionModels().catch(() => {});
     }
   }, [currentStep, ipLocation]);
 
@@ -419,17 +423,18 @@ const RegistrationPage = ({
 
   // Face detection for auto-capture
   const startFaceDetection = useCallback(async () => {
-    // Only start face detection if camera is ready
     if (!cameraReady) {
       console.log('[RegistrationPage] Camera not ready yet, waiting...');
       return;
     }
 
-    // Load face detection models if not already loaded
+    setIsLoadingModels(true);
+    setFaceDetectionError('');
     const modelsReady = await loadFaceDetectionModels();
-    
+    setIsLoadingModels(false);
+
     if (!modelsReady) {
-      setFaceDetectionError('Auto-detection unavailable. You can capture manually.');
+      setFaceDetectionError('Face detector models could not load. Tap Retry or capture manually.');
       setFaceDetectionReady(false);
       console.warn('[RegistrationPage] Face detection models failed to load');
       return;
@@ -439,7 +444,6 @@ const RegistrationPage = ({
     setFaceDetectionError('');
     console.log('[RegistrationPage] Face detection model loaded');
 
-    // Start detection loop directly since video is already playing
     startDetectionLoop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameraReady]);
@@ -1939,14 +1943,27 @@ const RegistrationPage = ({
               )}
 
               {/* Guidance message */}
-              <div className="absolute bottom-4 left-0 right-0 text-center z-10">
+              <div className="absolute bottom-4 left-0 right-0 text-center z-10 px-4">
                 <p className={`text-sm px-4 py-2 rounded-full inline-block ${
                   faceDetectionError 
-                    ? 'bg-yellow-600 bg-opacity-80 text-yellow-100' 
-                    : 'bg-black bg-opacity-50 text-white'
+                    ? 'bg-yellow-600 bg-opacity-85 text-yellow-100' 
+                    : 'bg-black bg-opacity-55 text-white'
                 }`}>
-                  {faceDetectionError || guidanceMessage}
+                  {isLoadingModels
+                    ? 'Loading facial detector models…'
+                    : (faceDetectionError || guidanceMessage)}
                 </p>
+                {faceDetectionError && !isLoadingModels && (
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      onClick={startFaceDetection}
+                      className="px-3 py-1 bg-blue-600 text-white text-xs font-semibold rounded-full hover:bg-blue-700 shadow"
+                    >
+                      Retry Face Detector
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Face detection status indicator */}

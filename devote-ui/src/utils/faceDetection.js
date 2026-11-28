@@ -5,8 +5,16 @@
 
 import * as faceapi from '@vladmandic/face-api';
 
-const LOCAL_MODEL_URL = `${process.env.PUBLIC_URL || ''}/models`;
-const CDN_MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+const getModelUris = () => {
+  const uris = [`${process.env.PUBLIC_URL || ''}/models`];
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const originUri = `${window.location.origin}/models`;
+    if (!uris.includes(originUri)) uris.push(originUri);
+  }
+  uris.push('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/');
+  uris.push('https://unpkg.com/@vladmandic/face-api/model/');
+  return uris;
+};
 
 let modelsLoaded = false;
 let ssdLoaded = false;
@@ -29,7 +37,7 @@ export const loadFaceDetectionModels = async () => {
   if (loadPromise) return loadPromise;
 
   loadPromise = (async () => {
-    for (const uri of [LOCAL_MODEL_URL, CDN_MODEL_URL]) {
+    for (const uri of getModelUris()) {
       try {
         console.log('[FaceDetection] Loading models from:', uri);
         await loadCoreNetsFromUri(uri);
@@ -55,7 +63,7 @@ export const loadSsdModel = async () => {
   if (ssdLoadPromise) return ssdLoadPromise;
 
   ssdLoadPromise = (async () => {
-    for (const uri of [LOCAL_MODEL_URL, CDN_MODEL_URL]) {
+    for (const uri of getModelUris()) {
       try {
         await faceapi.nets.ssdMobilenetv1.loadFromUri(uri);
         ssdLoaded = true;
@@ -311,30 +319,83 @@ export const compareFacialGeometry = (idLandmarks, selfieLandmarks) => {
   const g2 = computeFacialGeometry(selfieLandmarks);
   if (!g1 || !g2) return null;
 
-  const sim = (a, b, tolerance = 0.28) => {
+  const sim = (a, b, tolerance = 0.20) => {
     const relDiff = Math.abs(a - b) / Math.max(0.001, (a + b) / 2);
     return Math.max(0, Math.min(100, Math.round((1 - relDiff / tolerance) * 100)));
   };
 
   const eyesScore = Math.round(
-    (sim(g1.eyeToFaceWidth, g2.eyeToFaceWidth, 0.25) +
-      sim(g1.eyeToNoseRatio, g2.eyeToNoseRatio, 0.30)) / 2
+    (sim(g1.eyeToFaceWidth, g2.eyeToFaceWidth, 0.18) +
+      sim(g1.eyeToNoseRatio, g2.eyeToNoseRatio, 0.22)) / 2
   );
   const noseScore = Math.round(
-    (sim(g1.noseWidthToEyes, g2.noseWidthToEyes, 0.28) +
-      sim(g1.noseLengthToFace, g2.noseLengthToFace, 0.30)) / 2
+    (sim(g1.noseWidthToEyes, g2.noseWidthToEyes, 0.20) +
+      sim(g1.noseLengthToFace, g2.noseLengthToFace, 0.22)) / 2
   );
   const mouthScore = Math.round(
-    (sim(g1.mouthToJaw, g2.mouthToJaw, 0.30) +
-      sim(g1.eyeToMouthRatio, g2.eyeToMouthRatio, 0.28)) / 2
+    (sim(g1.mouthToJaw, g2.mouthToJaw, 0.22) +
+      sim(g1.eyeToMouthRatio, g2.eyeToMouthRatio, 0.20)) / 2
   );
   const jawScore = Math.round(
-    (sim(g1.jawToFaceWidth, g2.jawToFaceWidth, 0.25) +
-      sim(g1.faceAspect, g2.faceAspect, 0.28)) / 2
+    (sim(g1.jawToFaceWidth, g2.jawToFaceWidth, 0.18) +
+      sim(g1.faceAspect, g2.faceAspect, 0.20)) / 2
   );
 
+  const minFeatureScore = Math.min(eyesScore, noseScore, mouthScore, jawScore);
   const overall = Math.round((eyesScore + noseScore + mouthScore + jawScore) / 4);
-  return { overall, eyesScore, noseScore, mouthScore, jawScore };
+  return { overall, eyesScore, noseScore, mouthScore, jawScore, minFeatureScore };
+};
+
+/**
+ * Lightweight Presentation Attack Detection (PAD) heuristic on a selfie frame.
+ * Checks for flat screen/print contrast or excessive glare hotspots.
+ */
+export const detectPresentationAttack = async (source) => {
+  try {
+    const element = await loadHtmlImage(source);
+    const w = element.videoWidth || element.naturalWidth || element.width;
+    const h = element.videoHeight || element.naturalHeight || element.height;
+    if (!w || !h) return { checked: false, suspectedSpoof: false, reason: null };
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(element, 0, 0, 128, 128);
+    const data = ctx.getImageData(0, 0, 128, 128).data;
+
+    let sum = 0;
+    let sumSq = 0;
+    let clippedHighlights = 0;
+    const n = 128 * 128;
+    for (let i = 0; i < data.length; i += 4) {
+      const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      sum += luma;
+      sumSq += luma * luma;
+      if (luma >= 250) clippedHighlights++;
+    }
+    const mean = sum / n;
+    const stdDev = Math.sqrt(Math.max(0, sumSq / n - mean * mean));
+    const highlightRatio = clippedHighlights / n;
+
+    if (highlightRatio > 0.22) {
+      return {
+        checked: true,
+        suspectedSpoof: true,
+        reason: 'Excessive screen glare / overexposed reflections detected.',
+      };
+    }
+    if (stdDev < 18) {
+      return {
+        checked: true,
+        suspectedSpoof: true,
+        reason: 'Suspiciously flat contrast (possible printed photo or screen replay).',
+      };
+    }
+    return { checked: true, suspectedSpoof: false, reason: null };
+  } catch {
+    return { checked: false, suspectedSpoof: false, reason: null };
+  }
 };
 
 /**
@@ -507,12 +568,22 @@ export const compareFaces = async (idFrontSource, selfieSourceOrFrames) => {
       };
     }
 
-    // Layer 1: 128D Neural distance (strict: <= 0.48 high, <= 0.56 verified, 0.56-0.62 review, > 0.62 mismatch)
+    // Layer 1: Stricter 128D Neural distance (<= 0.45 high, <= 0.52 verified, 0.52-0.58 review, > 0.58 mismatch)
     const distances = selfieFeaturesList.map((sf) =>
       faceapi.euclideanDistance(idFeatures.descriptor, sf.descriptor)
     );
     const minDistance = Math.min(...distances);
+    const maxDistance = Math.max(...distances);
     const avgDistance = distances.reduce((a, b) => a + b, 0) / distances.length;
+
+    // Multi-frame consistency check: ensure all captured selfie frames belong to the same live person
+    let selfieConsistencyMax = 0;
+    if (selfieFeaturesList.length > 1) {
+      for (let i = 1; i < selfieFeaturesList.length; i++) {
+        const d = faceapi.euclideanDistance(selfieFeaturesList[0].descriptor, selfieFeaturesList[i].descriptor);
+        if (d > selfieConsistencyMax) selfieConsistencyMax = d;
+      }
+    }
 
     // Pick best matching selfie frame for landmark geometry & AI check
     const bestIdx = distances.indexOf(minDistance);
@@ -521,52 +592,71 @@ export const compareFaces = async (idFrontSource, selfieSourceOrFrames) => {
     // Layer 2: 68-point facial landmark geometry (Eyes, Nose, Mouth, Jaw)
     const geometry = compareFacialGeometry(idFeatures.landmarks, bestSelfie.landmarks);
 
+    // Presentation Attack Detection (screen glare / flat print check)
+    const spoofCheck = await detectPresentationAttack(selfieFrames[0]);
+
     // Layer 3: Optional AI Vision forensic feature check (runs only if server API key configured)
     const idCropOrRaw = idFeatures.croppedDataUrl || (typeof idFrontSource === 'string' ? idFrontSource : null);
     const selfieRaw = typeof selfieFrames[0] === 'string' ? selfieFrames[0] : bestSelfie.croppedDataUrl;
     const aiResult = await tryAiFaceMatch(idCropOrRaw, selfieRaw).catch(() => null);
 
-    // Compute calibrated neural similarity % (0.56 -> 72%, 0.40 -> 88%, 0.65 -> 45%)
+    // Compute calibrated neural similarity % (0.52 -> 72%, 0.36 -> 88%, 0.62 -> 42%)
     const neuralSimilarity =
-      minDistance <= 0.56
-        ? Math.min(99, Math.round(100 - (minDistance / 0.56) * 28))
-        : Math.max(5, Math.round(72 - ((minDistance - 0.56) / 0.30) * 60));
+      minDistance <= 0.52
+        ? Math.min(99, Math.round(100 - (minDistance / 0.52) * 28))
+        : Math.max(5, Math.round(72 - ((minDistance - 0.52) / 0.28) * 60));
 
-    let matched = minDistance <= 0.56 && avgDistance <= 0.60;
+    let matched = minDistance <= 0.52 && avgDistance <= 0.55 && maxDistance <= 0.58;
     let confidenceTier = 'mismatch';
 
-    if (minDistance <= 0.48 && avgDistance <= 0.52) {
+    if (minDistance <= 0.45 && avgDistance <= 0.49) {
       confidenceTier = 'high';
     } else if (matched) {
       confidenceTier = 'verified';
-    } else if (minDistance <= 0.62) {
+    } else if (minDistance <= 0.58) {
       confidenceTier = 'review';
     }
 
-    // Enforce facial landmark geometry gate (eyes, nose, mouth, jaw)
-    if (geometry && geometry.overall < 70 && matched) {
-      matched = false;
-      confidenceTier = 'review';
-    }
-    if (geometry && geometry.overall < 55) {
+    // Reject if selfie frames show inconsistent faces (face-swap attack during liveness)
+    if (selfieConsistencyMax > 0.38) {
       matched = false;
       confidenceTier = 'mismatch';
     }
 
+    // Enforce facial landmark geometry gate (eyes, nose, mouth, jaw + per-feature minimum)
+    if (geometry) {
+      if (geometry.overall < 72 || geometry.minFeatureScore < 55) {
+        if (matched) {
+          matched = false;
+          confidenceTier = 'review';
+        }
+      }
+      if (geometry.overall < 58 || geometry.minFeatureScore < 40) {
+        matched = false;
+        confidenceTier = 'mismatch';
+      }
+    }
+
     // Enforce AI Vision forensic check if available
     if (aiResult) {
-      if (aiResult.samePerson === false && (aiResult.confidence || 0) >= 65) {
+      if (aiResult.samePerson === false && (aiResult.confidence || 0) >= 60) {
         matched = false;
         confidenceTier = 'mismatch';
       } else if (
         aiResult.samePerson === true &&
-        (aiResult.confidence || 0) >= 85 &&
-        minDistance <= 0.60 &&
-        (!geometry || geometry.overall >= 72)
+        (aiResult.confidence || 0) >= 88 &&
+        minDistance <= 0.55 &&
+        (!geometry || (geometry.overall >= 74 && geometry.minFeatureScore >= 55)) &&
+        selfieConsistencyMax <= 0.38
       ) {
         matched = true;
         confidenceTier = 'verified';
       }
+    }
+
+    if (spoofCheck?.suspectedSpoof && matched) {
+      matched = false;
+      confidenceTier = 'review';
     }
 
     const combinedSimilarity = geometry
@@ -574,7 +664,11 @@ export const compareFaces = async (idFrontSource, selfieSourceOrFrames) => {
       : neuralSimilarity;
 
     let message = `Face mismatch (${combinedSimilarity}% similarity). Facial features do not match the ID portrait.`;
-    if (aiResult && aiResult.samePerson === false && aiResult.reason) {
+    if (selfieConsistencyMax > 0.38) {
+      message = 'Face mismatch: inconsistent faces detected across liveness frames.';
+    } else if (spoofCheck?.suspectedSpoof) {
+      message = `Possible spoof/glare detected (${spoofCheck.reason}) — retake in even natural lighting.`;
+    } else if (aiResult && aiResult.samePerson === false && aiResult.reason) {
       message = `Face mismatch (${combinedSimilarity}%): ${aiResult.reason}`;
     } else if (confidenceTier === 'high') {
       message = `High-confidence biometric & feature match (${combinedSimilarity}% similarity).`;
@@ -591,6 +685,7 @@ export const compareFaces = async (idFrontSource, selfieSourceOrFrames) => {
       avgDistance: Number(avgDistance.toFixed(4)),
       similarity: combinedSimilarity,
       confidenceTier,
+      spoofCheck,
       featureBreakdown: {
         neuralSimilarity,
         geometryScore: geometry?.overall ?? null,
@@ -658,6 +753,7 @@ const faceDetection = {
   extractFaceDescriptor,
   computeFacialGeometry,
   compareFacialGeometry,
+  detectPresentationAttack,
   tryAiFaceMatch,
   compareFaces,
   getBrightness,

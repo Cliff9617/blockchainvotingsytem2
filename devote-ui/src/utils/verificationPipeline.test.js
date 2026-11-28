@@ -182,11 +182,13 @@ describe('Out-of-County IP & GPS Location Verification', () => {
 
     const same = compareFacialGeometry(makeFace({}), makeFace({}));
     expect(same.overall).toBe(100);
+    expect(same.minFeatureScore).toBe(100);
 
     const different = compareFacialGeometry(
       makeFace({ eyeSpan: 55, noseW: 20, jawW: 90, faceH: 130 }),
       makeFace({ eyeSpan: 85, noseW: 42, jawW: 135, faceH: 175 })
     );
     expect(different.overall).toBeLessThan(65);
+    expect(different.minFeatureScore).toBeLessThan(55);
   });
 });
