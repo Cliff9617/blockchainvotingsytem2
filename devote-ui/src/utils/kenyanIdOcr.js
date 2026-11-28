@@ -515,8 +515,14 @@ export function extractKenyanIdData(ocrText, expectedId = '', backText = '') {
 
   // 7. Back side: home-area provenance captured AT TIME OF ISSUE.
   //    Historical data — NOT evidence of current residence.
-  if (backText) {
-    const back = extractBackFields(backText);
+  const back = backText ? extractBackFields(backText) : {};
+  if (issue.districtOfBirth && !back.districtOfBirth) {
+    back.districtOfBirth = issue.districtOfBirth;
+  }
+  if (issue.placeOfIssue && !back.placeOfIssue) {
+    back.placeOfIssue = issue.placeOfIssue;
+  }
+  if (Object.keys(back).length) {
     result.homeAreaAtIssue = back;
     if (!result.serialNumber && back.serialNumber) result.serialNumber = back.serialNumber;
     if (!result.cardIssue && back.placeOfIssue) {
@@ -598,9 +604,11 @@ export function extractFrontIssueFields(frontText) {
     }
     return null;
   };
+  const districtOfBirth = find(/(?:DISTRICT|PLACE)\s*OF\s*BIRTH/i);
   const place = find(/PLACE\s*OF\s*ISSUE|OFFICE\s*OF\s*ISSUE/i);
   const issue = find(/DATE\s*OF\s*ISSUE/i);
   const expiry = find(/DATE\s*OF\s*EXPIRY|EXPIRY\s*DATE/i);
+  if (districtOfBirth) out.districtOfBirth = districtOfBirth;
   if (place) out.placeOfIssue = place;
   if (issue) out.dateOfIssue = issue;
   if (expiry) out.expiryDate = expiry;
@@ -644,6 +652,10 @@ export function extractBackFields(backText) {
       const line = lines[i];
       // district-of-birth must not match a plain DISTRICT line
       if (f.key === 'districtOfBirth' && !/BIRTH|KUZALIWA/i.test(line)) continue;
+      // homeDistrict must not match DISTRICT OF BIRTH
+      if (f.key === 'homeDistrict' && /BIRTH|KUZALIWA/i.test(line)) continue;
+      // location must not match SUB-LOCATION
+      if (f.key === 'location' && /SUB[\s-]?LOCATION|MTAA\s*MDOGO/i.test(line)) continue;
       const m = line.match(f.label);
       if (!m) continue;
       let value = line.slice(m.index + m[0].length).replace(/^[\s:.-]+/, '').trim();
@@ -665,6 +677,15 @@ export function extractBackFields(backText) {
         out[f.key] = value.toUpperCase();
       }
       break;
+    }
+  }
+
+  // Fallback: if OCR garbled the labels on the ID back, scan for any of Kenya's 47 counties
+  if (!out.county && !out.homeDistrict && !out.districtOfBirth && !out.placeOfIssue && backText) {
+    const KENYA_COUNTIES_RE = /\b(MOMBASA|KWALE|KILIFI|TANA\s*RIVER|LAMU|TAITA\s*TAVETA|GARISSA|WAJIR|MANDERA|MARSABIT|ISIOLO|MERU|THARAKA\s*NITHI|EMBU|KITUI|MACHAKOS|MAKUENI|NYANDARUA|NYERI|KIRINYAGA|MURANG['’]?A|KIAMBU|TURKANA|WEST\s*POKOT|SAMBURU|TRANS\s*NZOIA|UASIN\s*GISHU|ELDORET|ELGEYO\s*MARAKWET|NANDI|BARINGO|LAIKIPIA|NAKURU|NAROK|KAJIADO|KERICHO|BOMET|KAKAMEGA|VIHIGA|BUNGOMA|BUSIA|SIAYA|KISUMU|HOMA\s*BAY|MIGORI|KISII|NYAMIRA|NAIROBI)\b/i;
+    const match = backText.match(KENYA_COUNTIES_RE);
+    if (match) {
+      out.homeDistrict = match[1].toUpperCase().replace(/\s+/g, ' ');
     }
   }
   return out;
@@ -959,6 +980,8 @@ export const runEnhancedIdOcr = async ({
       ai.districtOfBirth ? `DISTRICT OF BIRTH: ${ai.districtOfBirth}` : '',
       ai.homeDistrict ? `HOME DISTRICT: ${ai.homeDistrict}` : '',
       ai.county ? `COUNTY: ${ai.county}` : '',
+      ai.location ? `LOCATION: ${ai.location}` : '',
+      ai.subLocation ? `SUB-LOCATION: ${ai.subLocation}` : '',
       ai.placeOfIssue ? `PLACE OF ISSUE: ${ai.placeOfIssue}` : '',
     ].filter(Boolean).join('\n');
 

@@ -12,11 +12,12 @@ jest.mock('@vladmandic/face-api', () => ({
 
 import {
   extractKenyanIdData,
+  extractBackFields,
   parseMaishaMrz,
   validateNameMatch,
   verifyKenyanIdDocument,
 } from './kenyanIdOcr';
-import { estimateHeadPose } from './faceDetection';
+import { estimateHeadPose, checkFacePosition } from './faceDetection';
 import {
   evaluateLocationConfirmation,
   mapCoordinatesToKenyanCounty,
@@ -109,5 +110,47 @@ describe('Out-of-County IP & GPS Location Verification', () => {
     expect(evaluation.idProvenanceCounty).toBe('Mombasa');
     expect(evaluation.status).toBe('gps_confirmed');
     expect(evaluation.matchesSelectedCounty).toBe(true);
+    expect(evaluation.flaggedForReview).toBe(false);
+  });
+
+  test('auto-flags gps_mismatch and out-of-county unconfirmed GPS', () => {
+    const mismatch = evaluateLocationConfirmation({
+      selectedCounty: 'Mandera',
+      idProvenance: { districtOfBirth: 'MOMBASA' },
+      ipLocation: { available: true, ipCity: 'Nairobi', ipCountry: 'Kenya', ipCountryCode: 'KE', detectedCounty: 'Nairobi' },
+      gpsLocation: { available: true, gpsCounty: 'Nairobi', gpsTown: 'Westlands' },
+    });
+    expect(mismatch.status).toBe('gps_mismatch');
+    expect(mismatch.flaggedForReview).toBe(true);
+    expect(mismatch.flagReason).toBe('gps_mismatch');
+
+    const unconfirmedOut = evaluateLocationConfirmation({
+      selectedCounty: 'Mandera',
+      idProvenance: { homeDistrict: 'MOMBASA' },
+      ipLocation: { available: true, ipCity: 'Nairobi', ipCountry: 'Kenya', ipCountryCode: 'KE', detectedCounty: 'Nairobi' },
+      gpsLocation: null,
+    });
+    expect(unconfirmedOut.isOutOfCounty).toBe(true);
+    expect(unconfirmedOut.flaggedForReview).toBe(true);
+    expect(unconfirmedOut.flagReason).toBe('out_of_county_unconfirmed_gps');
+  });
+
+  test('checkFacePosition scales CSS oval to 640x480 video and extractBackFields separates LOCATION vs SUB-LOCATION', () => {
+    const pos = checkFacePosition(
+      { detection: { box: { x: 230, y: 120, width: 180, height: 220 } } },
+      640,
+      480,
+      192,
+      240
+    );
+    expect(pos.isValid).toBe(true);
+
+    const back = extractBackFields('SUB-LOCATION: NYALI\nLOCATION: KONGOWEA\nDISTRICT: MOMBASA');
+    expect(back.subLocation).toBe('NYALI');
+    expect(back.location).toBe('KONGOWEA');
+    expect(back.homeDistrict).toBe('MOMBASA');
+
+    const noisyBack = extractBackFields('REPUBLIC OF KENYA\nGARBLED LABEL MANDERA\n123456');
+    expect(noisyBack.homeDistrict).toBe('MANDERA');
   });
 });

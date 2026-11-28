@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import Navbar from '../components/Navbar';
-import { getAllCounties, getConstituenciesByCountyId, getWardsByConstituencyId } from '../data/kenyaLocations';
+import { getAllCounties, getCountyById, getConstituenciesByCountyId, getWardsByConstituencyId } from '../data/kenyaLocations';
 import { db } from '../firebase';
 import { collection, addDoc, serverTimestamp, doc, setDoc } from 'firebase/firestore';
 import {
@@ -102,6 +102,7 @@ const RegistrationPage = ({
   const livenessStageRef = useRef('center');
   const livenessStepsRef = useRef([]);
   const livenessCenterFrameRef = useRef(null);
+  const isAutoCapturingRef = useRef(false);
 
   // Strong stop camera function - ensures complete cleanup
   const stopCamera = () => {
@@ -348,9 +349,10 @@ const RegistrationPage = ({
       setLocationVerification(null);
       return;
     }
+    const selectedCountyName = getCountyById(votingArea.county)?.name || votingArea.county;
     const idProvenance = ocrResult?.homeAreaAtIssue || ocrResult?.cardIssue || null;
     const evaluation = evaluateLocationConfirmation({
-      selectedCounty: votingArea.county,
+      selectedCounty: selectedCountyName,
       idProvenance,
       ipLocation,
       gpsLocation,
@@ -481,7 +483,7 @@ const RegistrationPage = ({
       }
 
       const video = videoRef.current;
-      if (video.readyState !== 4 || isAutoCapturing) {
+      if (video.readyState !== 4 || isAutoCapturingRef.current) {
         return;
       }
 
@@ -503,8 +505,8 @@ const RegistrationPage = ({
             detection,
             video.videoWidth,
             video.videoHeight,
-            192,
-            240
+            video.videoWidth * 0.48,
+            video.videoHeight * 0.68
           );
           if (!positionCheck.isValid) {
             setOvalGreen(false);
@@ -512,7 +514,7 @@ const RegistrationPage = ({
             holdStartTimeRef.current = null;
             return;
           }
-          if (Math.abs(headPose.yaw) > 0.13) {
+          if (Math.abs(headPose.yaw) > 0.16) {
             setOvalGreen(false);
             setGuidanceMessage('Look straight ahead at the camera');
             holdStartTimeRef.current = null;
@@ -531,7 +533,7 @@ const RegistrationPage = ({
           }
         } else if (stage === 'turn_right') {
           setGuidanceMessage('Slowly turn your head to the RIGHT →');
-          if (headPose.pose === 'right' || headPose.yaw >= 0.11) {
+          if (headPose.pose === 'right' || headPose.yaw >= 0.095) {
             if (!livenessStepsRef.current.includes('turn_right')) {
               livenessStepsRef.current = [...livenessStepsRef.current, 'turn_right'];
             }
@@ -543,7 +545,7 @@ const RegistrationPage = ({
           }
         } else if (stage === 'turn_left') {
           setGuidanceMessage('Now turn your head to the LEFT ←');
-          if (headPose.pose === 'left' || headPose.yaw <= -0.11) {
+          if (headPose.pose === 'left' || headPose.yaw <= -0.095) {
             if (!livenessStepsRef.current.includes('turn_left')) {
               livenessStepsRef.current = [...livenessStepsRef.current, 'turn_left'];
             }
@@ -554,7 +556,7 @@ const RegistrationPage = ({
             setTimeout(() => { stageTransitioning = false; }, 400);
           }
         } else if (stage === 'hold_still') {
-          if (Math.abs(headPose.yaw) > 0.13) {
+          if (Math.abs(headPose.yaw) > 0.16) {
             setOvalGreen(false);
             setGuidanceMessage('Look straight ahead for final photo capture');
             holdStartTimeRef.current = null;
@@ -563,7 +565,7 @@ const RegistrationPage = ({
           setOvalGreen(true);
           setGuidanceMessage('✓ Hold still — capturing…');
           if (!holdStartTimeRef.current) holdStartTimeRef.current = Date.now();
-          if (Date.now() - holdStartTimeRef.current >= 450 && !isAutoCapturing) {
+          if (Date.now() - holdStartTimeRef.current >= 450 && !isAutoCapturingRef.current) {
             livenessStageRef.current = 'done';
             setLivenessStage('done');
             setLivenessResult({
@@ -581,8 +583,9 @@ const RegistrationPage = ({
   };
 
   const startAutoCaptureCountdown = () => {
-    if (isAutoCapturing) return;
+    if (isAutoCapturingRef.current) return;
 
+    isAutoCapturingRef.current = true;
     setIsAutoCapturing(true);
     setOvalGreen(true);
     setCountdown(1);
@@ -591,6 +594,7 @@ const RegistrationPage = ({
     setTimeout(() => {
       setCountdown(null);
       captureSelfie();
+      isAutoCapturingRef.current = false;
       setIsAutoCapturing(false);
     }, 800);
   };
@@ -620,7 +624,10 @@ const RegistrationPage = ({
     livenessStageRef.current = 'center';
     livenessStepsRef.current = [];
     setCountdown(null);
+    isAutoCapturingRef.current = false;
     setIsAutoCapturing(false);
+    setOvalGreen(false);
+    livenessCenterFrameRef.current = null;
     holdStartTimeRef.current = null;
 
     // Check for browser compatibility
@@ -787,7 +794,10 @@ const RegistrationPage = ({
     setFaceDetectionError('');
     setGuidanceMessage('Position your face within the oval');
     setCountdown(null);
+    isAutoCapturingRef.current = false;
     setIsAutoCapturing(false);
+    setOvalGreen(false);
+    livenessCenterFrameRef.current = null;
     holdStartTimeRef.current = null;
     console.log('[AUDIT] closeWebcamModal: state updates queued, showWebcamModal set to false');
   };
@@ -900,6 +910,7 @@ const RegistrationPage = ({
       // Auto-approve if verified by Smile ID
       const initialStatus = isSmileVerified ? 'approved' : 'pending';
 
+      const selectedCountyName = getCountyById(votingArea.county)?.name || votingArea.county;
       console.log('STEP 6: Building Firestore document with Smile ID status:', smileStatus);
       const registrationData = {
         walletAddress: account || "",
@@ -907,6 +918,7 @@ const RegistrationPage = ({
         idNumber: personalDetails.nationalId,
         dob: personalDetails.dob || '',
         county: votingArea.county,
+        countyName: selectedCountyName,
         constituency: votingArea.constituency,
         ward: votingArea.ward,
         pin: personalDetails.pin,
@@ -922,6 +934,7 @@ const RegistrationPage = ({
         livenessResult: livenessResult || null,
         faceMatchResult: faceMatchResult || null,
         locationVerification: locationVerification || null,
+        locationFlagged: Boolean(locationVerification?.flaggedForReview),
         idProvenanceCounty: locationVerification?.idProvenanceCounty || null,
         status: initialStatus,
         smileStatus: smileStatus,
@@ -1608,6 +1621,18 @@ const RegistrationPage = ({
                       ? 'bg-red-50 border-red-200 text-red-900'
                       : 'bg-blue-50 border-blue-200 text-blue-900'
                   }`}>
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                      {locationVerification.isOutOfCounty && (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-semibold border border-indigo-200">
+                          Out-of-County Voter Eligible ({locationVerification.idProvenanceCounty} ID → Voting in {locationVerification.selectedCounty})
+                        </span>
+                      )}
+                      {locationVerification.flaggedForReview && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-semibold border border-amber-300">
+                          Auto-Flagged for Review ({locationVerification.flagReason})
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap gap-3 font-medium">
                       <span>Voting County: <strong>{locationVerification.selectedCounty}</strong></span>
                       {locationVerification.idProvenanceCounty && (

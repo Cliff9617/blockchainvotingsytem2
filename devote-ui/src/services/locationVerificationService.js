@@ -335,41 +335,63 @@ export function evaluateLocationConfirmation({ selectedCounty, idProvenance, ipL
 
   let status = 'pending';
   let summary = 'Confirming current location…';
+  let flaggedForReview = false;
+  let flagReason = null;
+  let eligibilityStatus = isOutOfCounty ? 'verified_out_of_county' : 'verified_local';
 
   if (gpsLocation?.available && matchesSelectedCounty) {
     status = 'gps_confirmed';
-    const placeLabel = gpsLocation.gpsTown && gpsLocation.gpsTown !== selectedCounty
-      ? `${gpsLocation.gpsTown}, ${selectedCounty}`
-      : selectedCounty;
+    const placeLabel = gpsLocation.gpsTown && gpsLocation.gpsTown !== normalizedSelected
+      ? `${gpsLocation.gpsTown}, ${normalizedSelected}`
+      : normalizedSelected;
     summary = isOutOfCounty
       ? `Exact GPS confirmed you are in ${placeLabel} (ID issued in ${idProvenanceCounty}). Out-of-county voting eligibility verified.`
       : `Exact GPS location confirmed in ${placeLabel}.`;
   } else if (gpsLocation?.available && gpsLocation?.gpsCounty && !matchesSelectedCounty) {
     status = 'gps_mismatch';
-    summary = `Device GPS detects ${gpsLocation.gpsTown ? `${gpsLocation.gpsTown}, ` : ''}${gpsLocation.gpsCounty}, which differs from your selected voting county (${selectedCounty}). Flagged for review.`;
+    flaggedForReview = true;
+    flagReason = 'gps_mismatch';
+    eligibilityStatus = 'flagged_review';
+    summary = `Auto-Flagged: Device GPS detects ${gpsLocation.gpsTown ? `${gpsLocation.gpsTown}, ` : ''}${gpsLocation.gpsCounty}, which differs from your selected voting county (${normalizedSelected}). Flagged for IEBC officer review.`;
   } else if (ipLocation?.available && matchesSelectedCounty) {
     status = 'ip_confirmed';
     summary = isOutOfCounty
-      ? `IP location confirmed in ${selectedCounty} (ID issued in ${idProvenanceCounty}). Out-of-county voting eligibility verified.`
-      : `Current location confirmed in ${selectedCounty} via IP (${ipLocation.ipCity || ipLocation.ipRegion}).`;
+      ? `IP location confirmed in ${normalizedSelected} (ID issued in ${idProvenanceCounty}). Out-of-county voting eligibility verified.`
+      : `Current location confirmed in ${normalizedSelected} via IP (${ipLocation.ipCity || ipLocation.ipRegion}).`;
   } else if (inKenya && ipLocation?.available) {
     status = 'kenya_ip_routed';
+    if (isOutOfCounty) {
+      flaggedForReview = true;
+      flagReason = 'out_of_county_unconfirmed_gps';
+      eligibilityStatus = 'flagged_review';
+    }
     summary = `Your network IP routes through ${ipLocation.ipCity || ipLocation.ipRegion || 'Nairobi'} (normal for Kenyan mobile/ISP networks).${
-      isOutOfCounty ? ` Your ID shows ${idProvenanceCounty} while you selected ${selectedCounty}.` : ''
-    } Allow GPS location access to confirm exact presence in ${selectedCounty}.`;
+      isOutOfCounty ? ` Auto-Flagged: Your ID shows ${idProvenanceCounty} while you selected ${normalizedSelected}.` : ''
+    } Allow GPS location access to confirm exact presence in ${normalizedSelected}.`;
   } else if (ipLocation?.available && !inKenya) {
     status = 'outside_kenya';
-    summary = `IP detected outside Kenya (${ipLocation.ipCountry || 'Unknown'}). Allow GPS or proceed for IEBC officer review.`;
+    flaggedForReview = true;
+    flagReason = 'outside_kenya';
+    eligibilityStatus = 'flagged_review';
+    summary = `Auto-Flagged: IP detected outside Kenya (${ipLocation.ipCountry || 'Unknown'}). Allow GPS or proceed for IEBC officer review.`;
   } else {
     status = 'unavailable';
+    if (isOutOfCounty) {
+      flaggedForReview = true;
+      flagReason = 'out_of_county_unconfirmed_gps';
+      eligibilityStatus = 'flagged_review';
+    }
     summary = 'Could not auto-detect IP location. Click "Verify Exact GPS Location" to confirm your county.';
   }
 
   return {
     status,
+    flaggedForReview,
+    flagReason,
+    eligibilityStatus,
     matchesSelectedCounty,
     isOutOfCounty,
-    selectedCounty,
+    selectedCounty: normalizedSelected,
     idProvenanceCounty,
     detectedCounty: activeCounty,
     detectedTown: gpsLocation?.gpsTown || ipLocation?.ipCity || null,

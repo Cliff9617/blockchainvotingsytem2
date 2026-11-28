@@ -85,7 +85,7 @@ export const detectFace = async (element) => {
         element,
         new faceapi.TinyFaceDetectorOptions({
           inputSize: 320,
-          scoreThreshold: 0.45,
+          scoreThreshold: 0.28,
         })
       )
       .withFaceLandmarks();
@@ -136,11 +136,11 @@ export const estimateHeadPose = (detection) => {
   const yaw = (jawYaw * 0.65) + (eyeYaw * 0.35);
 
   let pose = 'center';
-  if (yaw >= 0.15) {
+  if (yaw >= 0.105) {
     pose = 'right';
-  } else if (yaw <= -0.15) {
+  } else if (yaw <= -0.105) {
     pose = 'left';
-  } else if (Math.abs(yaw) <= 0.11) {
+  } else if (Math.abs(yaw) <= 0.14) {
     pose = 'center';
   } else {
     pose = 'transition';
@@ -168,25 +168,29 @@ export const checkFacePosition = (detection, videoWidth, videoHeight, ovalWidth,
   const issues = [];
   const box = detection.detection.box;
 
+  // Ensure oval dimensions are scaled to video coordinate space (avoid CSS-vs-video mismatch on 640x480+)
+  const effectiveOvalW = Math.max(ovalWidth || 0, videoWidth * 0.48);
+  const effectiveOvalH = Math.max(ovalHeight || 0, videoHeight * 0.68);
+
   const faceCenterX = box.x + box.width / 2;
   const faceCenterY = box.y + box.height / 2;
   const ovalCenterX = videoWidth / 2;
   const ovalCenterY = videoHeight / 2;
-  const faceSizeRatio = box.width / ovalWidth;
+  const faceSizeRatio = box.width / effectiveOvalW;
 
-  if (faceSizeRatio < 0.3) {
+  if (faceSizeRatio < 0.2) {
     issues.push('move_closer');
-  } else if (faceSizeRatio > 0.85) {
+  } else if (faceSizeRatio > 1.05) {
     issues.push('move_back');
   }
 
-  const xOffset = Math.abs(faceCenterX - ovalCenterX) / (ovalWidth / 2);
-  const yOffset = Math.abs(faceCenterY - ovalCenterY) / (ovalHeight / 2);
+  const xOffset = Math.abs(faceCenterX - ovalCenterX) / (effectiveOvalW / 2);
+  const yOffset = Math.abs(faceCenterY - ovalCenterY) / (effectiveOvalH / 2);
 
-  if (xOffset > 0.35) {
+  if (xOffset > 0.55) {
     issues.push(faceCenterX < ovalCenterX ? 'move_right' : 'move_left');
   }
-  if (yOffset > 0.35) {
+  if (yOffset > 0.55) {
     issues.push(faceCenterY < ovalCenterY ? 'move_down' : 'move_up');
   }
 

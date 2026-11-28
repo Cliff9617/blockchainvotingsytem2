@@ -24,6 +24,8 @@ Return ONLY valid JSON with these exact keys (use null if not clearly visible):
   "districtOfBirth": "UPPERCASE or null",
   "homeDistrict": "UPPERCASE or null",
   "county": "UPPERCASE or null",
+  "location": "UPPERCASE or null",
+  "subLocation": "UPPERCASE or null",
   "placeOfIssue": "UPPERCASE or null",
   "rawText": "all readable text lines separated by newline"
 }`;
