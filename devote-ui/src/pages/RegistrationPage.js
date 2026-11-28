@@ -1602,6 +1602,8 @@ const RegistrationPage = ({
                   <div className={`p-3 rounded-lg border text-xs space-y-1.5 ${
                     locationVerification.status === 'gps_confirmed' || locationVerification.status === 'ip_confirmed'
                       ? 'bg-green-50 border-green-200 text-green-900'
+                      : locationVerification.status === 'gps_mismatch'
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
                       : locationVerification.status === 'outside_kenya'
                       ? 'bg-red-50 border-red-200 text-red-900'
                       : 'bg-blue-50 border-blue-200 text-blue-900'
@@ -1612,7 +1614,18 @@ const RegistrationPage = ({
                         <span>ID Card Area: <strong>{locationVerification.idProvenanceCounty}</strong></span>
                       )}
                       {locationVerification.detectedCounty && (
-                        <span>Detected Location: <strong>{locationVerification.detectedCounty}</strong></span>
+                        <span>
+                          Detected Location:{' '}
+                          <strong>
+                            {locationVerification.detectedTown && locationVerification.detectedTown !== locationVerification.detectedCounty
+                              ? `${locationVerification.detectedTown}, `
+                              : ''}
+                            {locationVerification.detectedCounty}
+                          </strong>
+                          {locationVerification.gpsVerified && locationVerification.gpsAccuracyMeters
+                            ? ` (±${locationVerification.gpsAccuracyMeters}m GPS)`
+                            : ''}
+                        </span>
                       )}
                       {!locationVerification.detectedCounty && locationVerification.ipCity && (
                         <span>IP Network: <strong>{locationVerification.ipCity}, {locationVerification.ipCountry}</strong></span>
