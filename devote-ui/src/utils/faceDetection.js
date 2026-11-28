@@ -258,13 +258,91 @@ const cropAndUpscaleFace = (element, box) => {
   }
 };
 
+const ptDist = (a, b) => Math.hypot((a?.x || 0) - (b?.x || 0), (a?.y || 0) - (b?.y || 0));
+
 /**
- * Extract 128-dimensional biometric face descriptor from an image.
- * For ID cards (preferSsd=true), detects ALL faces and picks the largest primary
- * portrait (ignoring faded ghost/watermark photos), then upscales small portraits
- * before computing the final 128D descriptor.
+ * Compute scale- and pose-invariant 68-landmark anthropometric facial geometry
+ * ratios covering Eyes, Nose, Mouth, and Jaw/Face contour.
  */
-export const extractFaceDescriptor = async (source, preferSsd = true) => {
+export const computeFacialGeometry = (landmarks) => {
+  const pts = landmarks?.positions;
+  if (!pts || pts.length < 68) return null;
+
+  const leftEyeCenter = {
+    x: (pts[36].x + pts[39].x) / 2,
+    y: (pts[37].y + pts[40].y) / 2,
+  };
+  const rightEyeCenter = {
+    x: (pts[42].x + pts[45].x) / 2,
+    y: (pts[43].y + pts[46].y) / 2,
+  };
+  const eyeMid = {
+    x: (leftEyeCenter.x + rightEyeCenter.x) / 2,
+    y: (leftEyeCenter.y + rightEyeCenter.y) / 2,
+  };
+
+  const interOcular = Math.max(1, ptDist(leftEyeCenter, rightEyeCenter));
+  const faceWidth = Math.max(1, ptDist(pts[1], pts[15]));
+  const jawWidth = Math.max(1, ptDist(pts[4], pts[12]));
+  const faceHeight = Math.max(1, ptDist(pts[27], pts[8]));
+  const noseWidth = Math.max(1, ptDist(pts[31], pts[35]));
+  const noseBridge = Math.max(1, ptDist(pts[27], pts[30]));
+  const mouthWidth = Math.max(1, ptDist(pts[48], pts[54]));
+  const eyeToMouth = Math.max(1, ptDist(eyeMid, pts[51]));
+
+  return {
+    eyeToFaceWidth: interOcular / faceWidth,
+    eyeToNoseRatio: interOcular / noseBridge,
+    noseWidthToEyes: noseWidth / interOcular,
+    noseLengthToFace: noseBridge / faceHeight,
+    mouthToJaw: mouthWidth / jawWidth,
+    jawToFaceWidth: jawWidth / faceWidth,
+    faceAspect: faceHeight / faceWidth,
+    eyeToMouthRatio: eyeToMouth / faceHeight,
+  };
+};
+
+/**
+ * Compare facial geometry vectors between ID portrait and selfie.
+ * Returns overall 0-100 score + per-feature scores (eyes, nose, mouth, jaw).
+ */
+export const compareFacialGeometry = (idLandmarks, selfieLandmarks) => {
+  const g1 = computeFacialGeometry(idLandmarks);
+  const g2 = computeFacialGeometry(selfieLandmarks);
+  if (!g1 || !g2) return null;
+
+  const sim = (a, b, tolerance = 0.28) => {
+    const relDiff = Math.abs(a - b) / Math.max(0.001, (a + b) / 2);
+    return Math.max(0, Math.min(100, Math.round((1 - relDiff / tolerance) * 100)));
+  };
+
+  const eyesScore = Math.round(
+    (sim(g1.eyeToFaceWidth, g2.eyeToFaceWidth, 0.25) +
+      sim(g1.eyeToNoseRatio, g2.eyeToNoseRatio, 0.30)) / 2
+  );
+  const noseScore = Math.round(
+    (sim(g1.noseWidthToEyes, g2.noseWidthToEyes, 0.28) +
+      sim(g1.noseLengthToFace, g2.noseLengthToFace, 0.30)) / 2
+  );
+  const mouthScore = Math.round(
+    (sim(g1.mouthToJaw, g2.mouthToJaw, 0.30) +
+      sim(g1.eyeToMouthRatio, g2.eyeToMouthRatio, 0.28)) / 2
+  );
+  const jawScore = Math.round(
+    (sim(g1.jawToFaceWidth, g2.jawToFaceWidth, 0.25) +
+      sim(g1.faceAspect, g2.faceAspect, 0.28)) / 2
+  );
+
+  const overall = Math.round((eyesScore + noseScore + mouthScore + jawScore) / 4);
+  return { overall, eyesScore, noseScore, mouthScore, jawScore };
+};
+
+/**
+ * Extract 128D descriptor, 68-point landmarks, and cropped portrait data URL.
+ * For ID cards (preferSsd=true), detects ALL faces and picks the largest primary
+ * portrait (ignoring faded ghost/watermark photos), then upscales small portraits.
+ */
+export const extractFaceFeatures = async (source, preferSsd = true) => {
   const ready = await loadFaceDetectionModels();
   if (!ready) return null;
 
@@ -280,27 +358,38 @@ export const extractFaceDescriptor = async (source, preferSsd = true) => {
           .withFaceDescriptors();
 
         if (allDet && allDet.length > 0) {
-          // Pick the primary portrait (largest area * confidence), ignoring small ghost photos
           const primary = allDet.reduce((best, curr) => {
             const bArea = best.detection.box.width * best.detection.box.height * best.detection.score;
             const cArea = curr.detection.box.width * curr.detection.box.height * curr.detection.score;
             return cArea > bArea ? curr : best;
           });
 
-          if (primary.detection.box.width < 150) {
-            const cropped = cropAndUpscaleFace(element, primary.detection.box);
-            if (cropped) {
-              const upscaledDet = await faceapi
-                .detectSingleFace(cropped, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.25 }))
-                .withFaceLandmarks()
-                .withFaceDescriptor();
-              if (upscaledDet?.descriptor) return upscaledDet.descriptor;
+          const cropped = cropAndUpscaleFace(element, primary.detection.box);
+          const croppedDataUrl = cropped ? cropped.toDataURL('image/jpeg', 0.9) : null;
+
+          if (primary.detection.box.width < 150 && cropped) {
+            const upscaledDet = await faceapi
+              .detectSingleFace(cropped, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.25 }))
+              .withFaceLandmarks()
+              .withFaceDescriptor();
+            if (upscaledDet?.descriptor) {
+              return {
+                descriptor: upscaledDet.descriptor,
+                landmarks: upscaledDet.landmarks || primary.landmarks,
+                croppedDataUrl,
+              };
             }
           }
-          if (primary.descriptor) return primary.descriptor;
+          if (primary.descriptor) {
+            return {
+              descriptor: primary.descriptor,
+              landmarks: primary.landmarks,
+              croppedDataUrl,
+            };
+          }
         }
       } catch (err) {
-        console.warn('[FaceDetection] SSD descriptor extraction failed, falling back:', err.message);
+        console.warn('[FaceDetection] SSD feature extraction failed, falling back:', err.message);
       }
     }
   }
@@ -313,17 +402,54 @@ export const extractFaceDescriptor = async (source, preferSsd = true) => {
       )
       .withFaceLandmarks()
       .withFaceDescriptor();
-    return tinyDet?.descriptor || null;
+    if (!tinyDet?.descriptor) return null;
+    const cropped = cropAndUpscaleFace(element, tinyDet.detection.box);
+    return {
+      descriptor: tinyDet.descriptor,
+      landmarks: tinyDet.landmarks,
+      croppedDataUrl: cropped ? cropped.toDataURL('image/jpeg', 0.9) : null,
+    };
   } catch (err) {
-    console.warn('[FaceDetection] Tiny descriptor extraction failed:', err.message);
+    console.warn('[FaceDetection] Tiny feature extraction failed:', err.message);
     return null;
   }
 };
 
+export const extractFaceDescriptor = async (source, preferSsd = true) => {
+  const features = await extractFaceFeatures(source, preferSsd);
+  return features?.descriptor || null;
+};
+
 /**
- * Compare the face on the National ID front photo against the live webcam selfie.
- * Accepts either a single selfie or an array of selfie frames (taking the best match).
- * Threshold is calibrated for real-world ID-card-to-live-selfie comparison.
+ * Optional AI Vision forensic face-feature comparison endpoint.
+ */
+export const tryAiFaceMatch = async (idImage, selfieImage) => {
+  if (!idImage || !selfieImage) return null;
+  for (const path of ['/.netlify/functions/ai-face-match', '/api/ai-face-match']) {
+    try {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idImage, selfieImage }),
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      if (json && json.available && json.data) {
+        return { provider: json.provider || 'ai_vision', ...json.data };
+      }
+      return null;
+    } catch {
+      // Endpoint unavailable — fall back to local biometric engine
+    }
+  }
+  return null;
+};
+
+/**
+ * Multi-layer biometric comparison between National ID portrait and live selfie:
+ *  Layer 1: Tightened 128D neural face descriptor (<= 0.56 Euclidean distance)
+ *  Layer 2: 68-landmark facial geometry (Eyes, Nose, Mouth, Jaw proportions)
+ *  Layer 3: Optional AI Vision forensic check (eyes, nose, ears, jawline, mouth)
  */
 export const compareFaces = async (idFrontSource, selfieSourceOrFrames) => {
   const selfieFrames = Array.isArray(selfieSourceOrFrames)
@@ -354,8 +480,8 @@ export const compareFaces = async (idFrontSource, selfieSourceOrFrames) => {
       };
     }
 
-    const idDescriptor = await extractFaceDescriptor(idFrontSource, true);
-    if (!idDescriptor) {
+    const idFeatures = await extractFaceFeatures(idFrontSource, true);
+    if (!idFeatures?.descriptor) {
       return {
         compared: false,
         matched: false,
@@ -366,11 +492,11 @@ export const compareFaces = async (idFrontSource, selfieSourceOrFrames) => {
       };
     }
 
-    const selfieDescriptors = (
-      await Promise.all(selfieFrames.map((frame) => extractFaceDescriptor(frame, false)))
-    ).filter(Boolean);
+    const selfieFeaturesList = (
+      await Promise.all(selfieFrames.map((frame) => extractFaceFeatures(frame, false)))
+    ).filter((f) => f && f.descriptor);
 
-    if (selfieDescriptors.length === 0) {
+    if (selfieFeaturesList.length === 0) {
       return {
         compared: false,
         matched: false,
@@ -381,39 +507,106 @@ export const compareFaces = async (idFrontSource, selfieSourceOrFrames) => {
       };
     }
 
-    // Take minimum Euclidean distance across captured selfie frames
-    const distance = Math.min(
-      ...selfieDescriptors.map((sd) => faceapi.euclideanDistance(idDescriptor, sd))
+    // Layer 1: 128D Neural distance (strict: <= 0.48 high, <= 0.56 verified, 0.56-0.62 review, > 0.62 mismatch)
+    const distances = selfieFeaturesList.map((sf) =>
+      faceapi.euclideanDistance(idFeatures.descriptor, sf.descriptor)
     );
+    const minDistance = Math.min(...distances);
+    const avgDistance = distances.reduce((a, b) => a + b, 0) / distances.length;
 
-    // Calibrated similarity % and ID-to-selfie thresholds:
-    // <= 0.56 high confidence, <= 0.68 verified match, 0.68-0.74 officer review, > 0.74 mismatch
-    const similarity =
-      distance <= 0.68
-        ? Math.min(99, Math.round(100 - (distance / 0.68) * 32))
-        : Math.max(5, Math.round(68 - ((distance - 0.68) / 0.45) * 55));
+    // Pick best matching selfie frame for landmark geometry & AI check
+    const bestIdx = distances.indexOf(minDistance);
+    const bestSelfie = selfieFeaturesList[bestIdx];
 
-    const matched = distance <= 0.68;
+    // Layer 2: 68-point facial landmark geometry (Eyes, Nose, Mouth, Jaw)
+    const geometry = compareFacialGeometry(idFeatures.landmarks, bestSelfie.landmarks);
 
+    // Layer 3: Optional AI Vision forensic feature check (runs only if server API key configured)
+    const idCropOrRaw = idFeatures.croppedDataUrl || (typeof idFrontSource === 'string' ? idFrontSource : null);
+    const selfieRaw = typeof selfieFrames[0] === 'string' ? selfieFrames[0] : bestSelfie.croppedDataUrl;
+    const aiResult = await tryAiFaceMatch(idCropOrRaw, selfieRaw).catch(() => null);
+
+    // Compute calibrated neural similarity % (0.56 -> 72%, 0.40 -> 88%, 0.65 -> 45%)
+    const neuralSimilarity =
+      minDistance <= 0.56
+        ? Math.min(99, Math.round(100 - (minDistance / 0.56) * 28))
+        : Math.max(5, Math.round(72 - ((minDistance - 0.56) / 0.30) * 60));
+
+    let matched = minDistance <= 0.56 && avgDistance <= 0.60;
     let confidenceTier = 'mismatch';
-    let message = `Face mismatch (${similarity}% similarity). The selfie does not appear to match the ID portrait.`;
-    if (distance <= 0.56) {
+
+    if (minDistance <= 0.48 && avgDistance <= 0.52) {
       confidenceTier = 'high';
-      message = `High-confidence biometric face match (${similarity}% similarity).`;
-    } else if (distance <= 0.68) {
+    } else if (matched) {
       confidenceTier = 'verified';
-      message = `Biometric face match verified (${similarity}% similarity).`;
-    } else if (distance <= 0.74) {
+    } else if (minDistance <= 0.62) {
       confidenceTier = 'review';
-      message = `Borderline face match (${similarity}% similarity) — flagged for election officer review.`;
+    }
+
+    // Enforce facial landmark geometry gate (eyes, nose, mouth, jaw)
+    if (geometry && geometry.overall < 70 && matched) {
+      matched = false;
+      confidenceTier = 'review';
+    }
+    if (geometry && geometry.overall < 55) {
+      matched = false;
+      confidenceTier = 'mismatch';
+    }
+
+    // Enforce AI Vision forensic check if available
+    if (aiResult) {
+      if (aiResult.samePerson === false && (aiResult.confidence || 0) >= 65) {
+        matched = false;
+        confidenceTier = 'mismatch';
+      } else if (
+        aiResult.samePerson === true &&
+        (aiResult.confidence || 0) >= 85 &&
+        minDistance <= 0.60 &&
+        (!geometry || geometry.overall >= 72)
+      ) {
+        matched = true;
+        confidenceTier = 'verified';
+      }
+    }
+
+    const combinedSimilarity = geometry
+      ? Math.round(neuralSimilarity * 0.7 + geometry.overall * 0.3)
+      : neuralSimilarity;
+
+    let message = `Face mismatch (${combinedSimilarity}% similarity). Facial features do not match the ID portrait.`;
+    if (aiResult && aiResult.samePerson === false && aiResult.reason) {
+      message = `Face mismatch (${combinedSimilarity}%): ${aiResult.reason}`;
+    } else if (confidenceTier === 'high') {
+      message = `High-confidence biometric & feature match (${combinedSimilarity}% similarity).`;
+    } else if (confidenceTier === 'verified') {
+      message = `Biometric face & feature match verified (${combinedSimilarity}% similarity).`;
+    } else if (confidenceTier === 'review') {
+      message = `Borderline facial feature match (${combinedSimilarity}% similarity) — flagged for election officer review.`;
     }
 
     return {
       compared: true,
       matched,
-      distance: Number(distance.toFixed(4)),
-      similarity,
+      distance: Number(minDistance.toFixed(4)),
+      avgDistance: Number(avgDistance.toFixed(4)),
+      similarity: combinedSimilarity,
       confidenceTier,
+      featureBreakdown: {
+        neuralSimilarity,
+        geometryScore: geometry?.overall ?? null,
+        eyesScore: geometry?.eyesScore ?? null,
+        noseScore: geometry?.noseScore ?? null,
+        mouthScore: geometry?.mouthScore ?? null,
+        jawScore: geometry?.jawScore ?? null,
+        aiEnhanced: Boolean(aiResult),
+        aiProvider: aiResult?.provider || null,
+        aiSamePerson: aiResult?.samePerson ?? null,
+        aiConfidence: aiResult?.confidence ?? null,
+        aiEyes: aiResult?.eyesMatch ?? null,
+        aiNose: aiResult?.noseMatch ?? null,
+        aiJawAndEars: aiResult?.jawAndEarsMatch ?? null,
+        aiMouth: aiResult?.mouthMatch ?? null,
+      },
       message,
     };
   } catch (err) {
@@ -461,7 +654,11 @@ const faceDetection = {
   detectFace,
   estimateHeadPose,
   checkFacePosition,
+  extractFaceFeatures,
   extractFaceDescriptor,
+  computeFacialGeometry,
+  compareFacialGeometry,
+  tryAiFaceMatch,
   compareFaces,
   getBrightness,
 };

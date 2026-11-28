@@ -933,6 +933,7 @@ const RegistrationPage = ({
         livenessPassed: Boolean(livenessResult?.passed),
         livenessResult: livenessResult || null,
         faceMatchResult: faceMatchResult || null,
+        faceMismatchFlagged: Boolean(faceMatchResult?.compared && !faceMatchResult?.matched),
         locationVerification: locationVerification || null,
         locationFlagged: Boolean(locationVerification?.flaggedForReview),
         idProvenanceCounty: locationVerification?.idProvenanceCounty || null,
@@ -1712,6 +1713,35 @@ const RegistrationPage = ({
                             )}
                           </div>
                           <p>{faceMatchResult.message}</p>
+                          {faceMatchResult.featureBreakdown && (
+                            <div className="mt-2 pt-2 border-t border-black/10 flex flex-wrap gap-2 text-[11px]">
+                              {faceMatchResult.featureBreakdown.eyesScore !== null && (
+                                <span className="px-1.5 py-0.5 rounded bg-white/80 border">
+                                  Eyes: <strong>{faceMatchResult.featureBreakdown.eyesScore}%</strong>
+                                </span>
+                              )}
+                              {faceMatchResult.featureBreakdown.noseScore !== null && (
+                                <span className="px-1.5 py-0.5 rounded bg-white/80 border">
+                                  Nose: <strong>{faceMatchResult.featureBreakdown.noseScore}%</strong>
+                                </span>
+                              )}
+                              {faceMatchResult.featureBreakdown.mouthScore !== null && (
+                                <span className="px-1.5 py-0.5 rounded bg-white/80 border">
+                                  Mouth: <strong>{faceMatchResult.featureBreakdown.mouthScore}%</strong>
+                                </span>
+                              )}
+                              {faceMatchResult.featureBreakdown.jawScore !== null && (
+                                <span className="px-1.5 py-0.5 rounded bg-white/80 border">
+                                  Jaw/Face: <strong>{faceMatchResult.featureBreakdown.jawScore}%</strong>
+                                </span>
+                              )}
+                              {faceMatchResult.featureBreakdown.aiEnhanced && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold">
+                                  AI Forensic Check ({faceMatchResult.featureBreakdown.aiProvider})
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
