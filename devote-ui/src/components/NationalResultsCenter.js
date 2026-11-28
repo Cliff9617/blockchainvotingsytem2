@@ -19,16 +19,16 @@ import { POSITION_NAMES, ELECTION_STATUS, POSITION_INDEX } from '../config';
 const styles = {
   container: {
     minHeight: '100vh',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#f6faf7',
     padding: '24px',
   },
   header: {
-    backgroundColor: '#1e40af',
+    background: 'linear-gradient(135deg, #04331c 0%, #064d2a 55%, #032615 100%)',
     color: 'white',
     padding: '24px 32px',
     borderRadius: '12px',
     marginBottom: '24px',
-    boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
+    boxShadow: '0 4px 12px -1px rgba(6, 77, 42, 0.2)',
   },
   headerTitle: {
     fontSize: '28px',
@@ -70,7 +70,7 @@ const styles = {
   statValue: {
     fontSize: '28px',
     fontWeight: '700',
-    color: '#1e40af',
+    color: '#064d2a',
   },
   statSubtext: {
     fontSize: '12px',
@@ -124,7 +124,7 @@ const styles = {
     width: '32px',
     height: '32px',
     borderRadius: '50%',
-    backgroundColor: '#1e40af',
+    backgroundColor: '#064d2a',
     color: 'white',
     display: 'flex',
     alignItems: 'center',
@@ -157,7 +157,7 @@ const styles = {
   voteCount: {
     fontSize: '14px',
     fontWeight: '600',
-    color: '#1e40af',
+    color: '#064d2a',
   },
   votePercentage: {
     fontSize: '12px',
@@ -173,7 +173,7 @@ const styles = {
   },
   progressFill: {
     height: '100%',
-    backgroundColor: '#1e40af',
+    backgroundColor: '#064d2a',
     borderRadius: '4px',
     transition: 'width 0.5s ease-in-out',
   },
@@ -215,15 +215,15 @@ const styles = {
     transition: 'all 0.2s',
   },
   filterButtonActive: {
-    backgroundColor: '#1e40af',
+    backgroundColor: '#064d2a',
     color: 'white',
-    borderColor: '#1e40af',
+    borderColor: '#064d2a',
   },
   refreshButton: {
     padding: '8px 16px',
     borderRadius: '8px',
     border: 'none',
-    backgroundColor: '#1e40af',
+    backgroundColor: '#064d2a',
     color: 'white',
     fontSize: '14px',
     fontWeight: '500',
@@ -251,7 +251,7 @@ const styles = {
   },
   turnoutFill: {
     height: '100%',
-    backgroundColor: '#1e40af',
+    backgroundColor: '#059669',
     borderRadius: '12px',
     transition: 'width 0.5s ease-in-out',
   },
@@ -302,7 +302,7 @@ const getStatusStyle = (status) => {
     case ELECTION_STATUS.ENDED:
       return { backgroundColor: '#6b7280', color: 'white' };
     case ELECTION_STATUS.NOT_STARTED:
-      return { backgroundColor: '#3b82f6', color: 'white' };
+      return { backgroundColor: '#d97706', color: 'white' };
     default:
       return { backgroundColor: '#6b7280', color: 'white' };
   }
@@ -424,7 +424,7 @@ const NationalResultsCenter = ({
               style={{
                 ...styles.progressFill,
                 width: `${barWidth}%`,
-                backgroundColor: isWinner ? '#10b981' : '#1e40af',
+                backgroundColor: isWinner ? '#10b981' : '#064d2a',
               }}
             />
           </div>

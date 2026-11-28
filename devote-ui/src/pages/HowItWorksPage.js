@@ -189,45 +189,49 @@ const HowItWorksPage = ({ onConnectWallet, isConnected, account, onNavigate }) =
       {/* Step-by-Step Guide */}
       <section className="py-20 bg-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-12">
-            <p className="text-xs font-semibold tracking-wide uppercase text-dark-green-600 mb-6">
-              Step-by-Step Guide
-            </p>
-            <h2 className="text-3xl md:text-4xl font-bold text-dark-green-800 mb-4">
-              Voting in 5 Easy Steps
-            </h2>
-          </div>
+          <Reveal>
+            <div className="text-center mb-12">
+              <p className="text-xs font-semibold tracking-wide uppercase text-dark-green-600 mb-6">
+                Step-by-Step Guide
+              </p>
+              <h2 className="font-display text-3xl md:text-4xl font-bold text-dark-green-800 mb-4">
+                Voting in 5 Easy Steps
+              </h2>
+            </div>
+          </Reveal>
 
           <div className="relative">
             {/* Timeline line */}
             <div className="absolute left-8 md:left-1/2 top-0 bottom-0 w-0.5 bg-dark-green-200 transform md:-translate-x-1/2"></div>
 
             {steps.map((step, index) => (
-              <div key={index} className={`relative flex flex-col md:flex-row gap-8 mb-12 ${index % 2 === 0 ? 'md:flex-row' : 'md:flex-row-reverse'}`}>
-                {/* Step number */}
-                <div className="absolute left-8 md:left-1/2 w-16 h-16 rounded-full bg-dark-green-600 flex items-center justify-center transform -translate-x-1/2 z-10 shadow-lg">
-                  <span className="text-white font-bold text-xl">{step.number}</span>
-                </div>
-
-                {/* Content */}
-                <div className={`ml-24 md:ml-0 md:w-1/2 ${index % 2 === 0 ? 'md:pr-12' : 'md:pl-12'}`}>
-                  <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100">
-                    <h3 className="text-xl font-bold text-dark-green-800 mb-3">{step.title}</h3>
-                    <p className="text-gray-600 mb-4 leading-relaxed">{step.description}</p>
-                    <ul className="space-y-2">
-                      {step.checklist.map((item, i) => (
-                        <li key={i} className="flex items-start text-sm text-gray-600">
-                          <CheckIcon className="w-3.5 h-3.5 text-green-500 mr-2 mt-1 flex-shrink-0" />
-                          {item}
-                        </li>
-                      ))}
-                    </ul>
+              <Reveal key={index} delay={index * 80}>
+                <div className={`relative flex flex-col md:flex-row gap-8 mb-12 ${index % 2 === 0 ? 'md:flex-row' : 'md:flex-row-reverse'}`}>
+                  {/* Step number */}
+                  <div className="absolute left-8 md:left-1/2 w-16 h-16 rounded-full bg-dark-green-600 flex items-center justify-center transform -translate-x-1/2 z-10 shadow-lg ring-4 ring-white">
+                    <span className="text-white font-bold text-xl">{step.number}</span>
                   </div>
-                </div>
 
-                {/* Spacer for alternating layout */}
-                <div className="hidden md:block md:w-1/2"></div>
-              </div>
+                  {/* Content */}
+                  <div className={`ml-24 md:ml-0 md:w-1/2 ${index % 2 === 0 ? 'md:pr-12' : 'md:pl-12'}`}>
+                    <div className="bg-white rounded-2xl shadow-lg p-6 border border-gray-100 hover:shadow-xl transition-shadow duration-300">
+                      <h3 className="text-xl font-bold text-dark-green-800 mb-3">{step.title}</h3>
+                      <p className="text-gray-600 mb-4 leading-relaxed">{step.description}</p>
+                      <ul className="space-y-2">
+                        {step.checklist.map((item, i) => (
+                          <li key={i} className="flex items-start text-sm text-gray-600">
+                            <CheckIcon className="w-3.5 h-3.5 text-green-500 mr-2 mt-1 flex-shrink-0" />
+                            {item}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+
+                  {/* Spacer for alternating layout */}
+                  <div className="hidden md:block md:w-1/2"></div>
+                </div>
+              </Reveal>
             ))}
           </div>
         </div>
@@ -278,59 +282,70 @@ const HowItWorksPage = ({ onConnectWallet, isConnected, account, onNavigate }) =
       {/* Safety Section */}
       <section className="py-20 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-12">
-            <p className="text-xs font-semibold tracking-wide uppercase text-dark-green-600 mb-6">
-              Safety & Fairness
-            </p>
-            <h2 className="text-3xl md:text-4xl font-bold text-dark-green-800 mb-4">
-              How Is Your Vote Kept Safe?
-            </h2>
-          </div>
+          <Reveal>
+            <div className="text-center mb-12">
+              <p className="text-xs font-semibold tracking-wide uppercase text-dark-green-600 mb-6">
+                Safety &amp; Fairness
+              </p>
+              <h2 className="font-display text-3xl md:text-4xl font-bold text-dark-green-800 mb-4">
+                How Is Your Vote Kept Safe?
+              </h2>
+            </div>
+          </Reveal>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {safetyFeatures.map((feature, index) => (
-              <div key={index} className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-all duration-300 transform hover:-translate-y-2 border border-gray-100">
-                <div className="w-12 h-12 rounded-xl bg-dark-green-50 flex items-center justify-center mb-5">
-                  <feature.Icon className="w-6 h-6 text-dark-green-600" />
+              <Reveal key={index} delay={index * 60}>
+                <div className="group bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-all duration-300 transform hover:-translate-y-2 border border-gray-100 h-full">
+                  <div className="w-12 h-12 rounded-xl bg-dark-green-50 group-hover:bg-dark-green-700 flex items-center justify-center mb-5 transition-colors duration-300">
+                    <feature.Icon className="w-6 h-6 text-dark-green-600 group-hover:text-white transition-colors duration-300" />
+                  </div>
+                  <h3 className="text-xl font-bold text-dark-green-800">{feature.title}</h3>
                 </div>
-                <h3 className="text-xl font-bold text-dark-green-800">{feature.title}</h3>
-              </div>
+              </Reveal>
             ))}
           </div>
         </div>
       </section>
 
       {/* FAQ Section */}
-      <section className="py-20 bg-gray-50">
+      <section className="py-20 bg-[#F6FAF7]">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-12">
-            <h2 className="text-3xl md:text-4xl font-bold text-dark-green-800 mb-4">
-              Common Questions
-            </h2>
-          </div>
+          <Reveal>
+            <div className="text-center mb-12">
+              <p className="text-xs font-semibold tracking-wide uppercase text-dark-green-600 mb-4">
+                FAQ
+              </p>
+              <h2 className="font-display text-3xl md:text-4xl font-bold text-dark-green-800 mb-4">
+                Common Questions
+              </h2>
+            </div>
+          </Reveal>
 
-          <div className="space-y-4">
-            {faqs.map((faq, index) => (
-              <div key={index} className="bg-white rounded-xl shadow-md overflow-hidden">
-                <button
-                  onClick={() => toggleFaq(index)}
-                  className="w-full px-6 py-4 text-left flex justify-between items-center hover:bg-gray-50 transition-colors"
-                >
-                  <span className="font-semibold text-dark-green-800 pr-4">{faq.question}</span>
-                  <span className={`transform transition-transform duration-200 text-dark-green-600 ${openFaq === index ? 'rotate-180' : ''}`}>
-                    <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
-                    </svg>
-                  </span>
-                </button>
-                {openFaq === index && (
-                  <div className="px-6 pb-4 text-gray-600 leading-relaxed">
-                    {faq.answer}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
+          <Reveal delay={60}>
+            <div className="space-y-4">
+              {faqs.map((faq, index) => (
+                <div key={index} className="bg-white rounded-xl shadow-md overflow-hidden border border-gray-100">
+                  <button
+                    onClick={() => toggleFaq(index)}
+                    className="w-full px-6 py-4 text-left flex justify-between items-center hover:bg-dark-green-50 transition-colors duration-200"
+                  >
+                    <span className="font-semibold text-dark-green-800 pr-4">{faq.question}</span>
+                    <span className={`transform transition-transform duration-200 text-dark-green-600 flex-shrink-0 ${openFaq === index ? 'rotate-180' : ''}`}>
+                      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
+                        <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
+                      </svg>
+                    </span>
+                  </button>
+                  {openFaq === index && (
+                    <div className="px-6 pb-5 text-gray-600 leading-relaxed border-t border-gray-100 pt-3">
+                      {faq.answer}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </Reveal>
         </div>
       </section>
 

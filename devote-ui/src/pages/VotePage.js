@@ -343,13 +343,13 @@ const VotePage = ({
                   className="absolute inset-0 bg-cover bg-center opacity-35 pointer-events-none"
                   style={{ backgroundImage: "url('/images/cta-democracy-bg.svg')" }}
                 />
-                <div>
+                <div className="relative z-10">
                   <h2 className="text-3xl font-bold mb-2">DeVote</h2>
                   <p className="text-green-200 text-lg mb-1">Kura Yako · Sauti Yako</p>
                   <p className="text-green-300 text-sm">Your Vote · Your Voice</p>
                 </div>
 
-                <div className="mt-8">
+                <div className="mt-8 relative z-10">
                   <h3 className="font-semibold text-lg mb-4">How to sign in:</h3>
                   <ol className="space-y-3 text-green-100">
                     <li className="flex items-start">
@@ -379,7 +379,7 @@ const VotePage = ({
                   </ol>
                 </div>
 
-                <div className="mt-8 pt-6 border-t border-green-700">
+                <div className="mt-8 pt-6 border-t border-green-700 relative z-10">
                   <div className="flex items-center text-green-200 text-sm">
                     <svg
                       className="w-5 h-5 mr-2"

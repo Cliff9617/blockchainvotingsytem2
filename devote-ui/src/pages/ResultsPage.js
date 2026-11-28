@@ -246,7 +246,7 @@ const ResultsPage = ({
   /* ---------------------------------- */
   if (resultsLoading) {
     return (
-      <div className="min-h-screen bg-white">
+      <div className="min-h-screen bg-[#F6FAF7]">
         <Navbar
           onConnectWallet={onConnectWallet}
           isConnected={isConnected}
@@ -254,30 +254,30 @@ const ResultsPage = ({
           onNavigate={onNavigate}
         />
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
-          <div className="h-4 bg-gray-100 rounded w-40 animate-pulse mb-6"></div>
-          <div className="h-10 bg-gray-100 rounded w-72 animate-pulse mb-10"></div>
+          <div className="h-4 bg-dark-green-100 rounded w-40 animate-pulse mb-6"></div>
+          <div className="h-10 bg-dark-green-100 rounded w-72 animate-pulse mb-10"></div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-10">
             {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="border border-gray-100 rounded-xl p-5">
-                <div className="h-3 bg-gray-100 rounded w-20 animate-pulse mb-3"></div>
-                <div className="h-8 bg-gray-100 rounded w-24 animate-pulse"></div>
+              <div key={i} className="bg-white border border-dark-green-100 rounded-xl p-5">
+                <div className="h-3 bg-dark-green-50 rounded w-20 animate-pulse mb-3"></div>
+                <div className="h-8 bg-dark-green-100 rounded w-24 animate-pulse"></div>
               </div>
             ))}
           </div>
           <div className="flex gap-2 mb-8">
             {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-9 bg-gray-100 rounded-lg w-28 animate-pulse"></div>
+              <div key={i} className="h-9 bg-dark-green-100 rounded-lg w-28 animate-pulse"></div>
             ))}
           </div>
           <div className="space-y-3">
             {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="border border-gray-100 rounded-xl p-4 flex items-center gap-4">
-                <div className="w-10 h-10 bg-gray-100 rounded-full animate-pulse"></div>
+              <div key={i} className="bg-white border border-dark-green-100 rounded-xl p-4 flex items-center gap-4">
+                <div className="w-10 h-10 bg-dark-green-100 rounded-full animate-pulse"></div>
                 <div className="flex-1">
-                  <div className="h-4 bg-gray-100 rounded w-48 animate-pulse mb-2"></div>
-                  <div className="h-3 bg-gray-100 rounded w-32 animate-pulse"></div>
+                  <div className="h-4 bg-dark-green-100 rounded w-48 animate-pulse mb-2"></div>
+                  <div className="h-3 bg-dark-green-50 rounded w-32 animate-pulse"></div>
                 </div>
-                <div className="h-6 bg-gray-100 rounded w-16 animate-pulse"></div>
+                <div className="h-6 bg-dark-green-100 rounded w-16 animate-pulse"></div>
               </div>
             ))}
           </div>
@@ -323,7 +323,7 @@ const ResultsPage = ({
   const electionStatus = electionEnded
     ? { label: "Final results", tone: "text-dark-green-700 bg-dark-green-50", dot: "bg-dark-green-500" }
     : electionStarted
-    ? { label: "Voting in progress", tone: "text-blue-700 bg-blue-50", dot: "bg-blue-500 animate-pulse" }
+    ? { label: "Voting in progress", tone: "text-emerald-700 bg-emerald-50", dot: "bg-emerald-500 animate-pulse" }
     : { label: "Election not started", tone: "text-amber-700 bg-amber-50", dot: "bg-amber-500" };
 
   return (
@@ -401,28 +401,28 @@ const ResultsPage = ({
 
         {/* Stats - one tight band */}
         <section className="py-6">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-gray-100 border border-gray-100 rounded-xl overflow-hidden">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-dark-green-100 border border-dark-green-100 rounded-xl overflow-hidden shadow-sm">
             <div className="bg-white p-4 md:p-5">
-              <p className="text-xs uppercase tracking-wide text-blue-600 mb-1">Total votes</p>
-              <p className="text-2xl md:text-3xl font-bold text-gray-900">
+              <p className="text-xs font-semibold uppercase tracking-wide text-dark-green-600 mb-1">Total votes</p>
+              <p className="font-mono text-2xl md:text-3xl font-bold text-dark-green-900">
                 {totalVotes.toLocaleString()}
               </p>
             </div>
             <div className="bg-white p-4 md:p-5">
-              <p className="text-xs uppercase tracking-wide text-blue-600 mb-1">Candidates</p>
-              <p className="text-2xl md:text-3xl font-bold text-gray-900">
+              <p className="text-xs font-semibold uppercase tracking-wide text-dark-green-600 mb-1">Candidates</p>
+              <p className="font-mono text-2xl md:text-3xl font-bold text-dark-green-900">
                 {locationFilteredCandidates.length}
               </p>
             </div>
-            <div className="bg-white p-4 md:p-5">
-              <p className="text-xs uppercase tracking-wide text-blue-600 mb-1">Leading candidate</p>
-              <p className="text-lg md:text-xl font-bold text-gray-900 truncate">
+            <div className="bg-dark-green-50/70 p-4 md:p-5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-dark-green-700 mb-1">Leading candidate</p>
+              <p className="text-lg md:text-xl font-bold text-dark-green-900 truncate">
                 {leadingCandidate ? leadingCandidate.name : "—"}
               </p>
             </div>
             <div className="bg-white p-4 md:p-5">
-              <p className="text-xs uppercase tracking-wide text-blue-600 mb-1">Leading party</p>
-              <p className="text-lg md:text-xl font-bold text-gray-900 truncate">
+              <p className="text-xs font-semibold uppercase tracking-wide text-dark-green-600 mb-1">Leading party</p>
+              <p className="text-lg md:text-xl font-bold text-dark-green-900 truncate">
                 {leadingParty || "—"}
               </p>
             </div>
@@ -478,7 +478,7 @@ const ResultsPage = ({
           ) : (
             <>
               <div className="flex items-baseline justify-between mb-3">
-                <h2 className="text-sm font-semibold text-blue-600 uppercase tracking-wide">
+                <h2 className="text-sm font-semibold text-dark-green-700 uppercase tracking-wide">
                   {activeTab === "All"
                     ? "All Positions"
                     : `${getPositionDisplayName(activeTab)} Results`}
@@ -488,7 +488,7 @@ const ResultsPage = ({
                 </p>
               </div>
 
-              <div className="border border-gray-100 rounded-xl overflow-hidden divide-y divide-gray-100">
+              <div className="bg-white border border-dark-green-100 rounded-xl overflow-hidden divide-y divide-gray-100 shadow-sm">
                 {sortedCandidates.map((candidate, index) => {
                   const rank = index + 1;
                   const votes = Number(candidate?.voteCount || 0);
@@ -577,10 +577,10 @@ const ResultsPage = ({
         {/* Certified winners - only once the election has ended */}
         {electionEnded && winnerEntries.length > 0 && (
           <section className="pb-10">
-            <h2 className="text-sm font-semibold text-blue-600 uppercase tracking-wide mb-3">
+            <h2 className="text-sm font-semibold text-dark-green-700 uppercase tracking-wide mb-3">
               Certified winners
             </h2>
-            <div className="border border-gray-100 rounded-xl overflow-hidden divide-y divide-gray-100">
+            <div className="bg-white border border-dark-green-100 rounded-xl overflow-hidden divide-y divide-gray-100 shadow-sm">
               {winnerEntries.map(([position, info]) => (
                 <div
                   key={position}
