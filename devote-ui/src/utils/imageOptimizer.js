@@ -121,15 +121,32 @@ export const prepareImageForOcr = (base64Url) => {
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, width, height);
 
-        // Convert to linear luminance grayscale without destructive contrast thresholding
+        // Convert to linear luminance grayscale with adaptive contrast stretching
         const imgData = ctx.getImageData(0, 0, width, height);
         const d = imgData.data;
 
-        for (let i = 0; i < d.length; i += 4) {
+        let minL = 255;
+        let maxL = 0;
+        const grays = new Float32Array(d.length / 4);
+
+        for (let i = 0, p = 0; i < d.length; i += 4, p++) {
           const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          d[i] = gray;
-          d[i + 1] = gray;
-          d[i + 2] = gray;
+          grays[p] = gray;
+          if (gray < minL) minL = gray;
+          if (gray > maxL) maxL = gray;
+        }
+
+        const range = Math.max(1, maxL - minL);
+        const shouldStretch = range > 20 && range < 235;
+
+        for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+          let val = grays[p];
+          if (shouldStretch) {
+            val = Math.min(255, Math.max(0, ((val - minL) / range) * 255));
+          }
+          d[i] = val;
+          d[i + 1] = val;
+          d[i + 2] = val;
         }
 
         ctx.putImageData(imgData, 0, 0);

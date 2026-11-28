@@ -7,13 +7,20 @@ import {
   loadFaceDetectionModels,
   isFaceDetectionAvailable,
   detectFace,
+  estimateHeadPose,
   checkFacePosition,
+  compareFaces,
 } from '../utils/faceDetection';
 import { verifyVoterIdentity } from '../services/smileIdService';
 import SmileVerification from '../components/SmileVerification';
 import { ShieldCheckIcon, ClockIcon, InfoIcon } from '../components/common/Icons';
-import { runOcrOnImage, verifyKenyanIdDocument } from '../utils/kenyanIdOcr';
+import { runEnhancedIdOcr } from '../utils/kenyanIdOcr';
 import { compressAndResizeImage } from '../utils/imageOptimizer';
+import {
+  detectIpLocation,
+  requestGpsLocation,
+  evaluateLocationConfirmation,
+} from '../services/locationVerificationService';
 
 const RegistrationPage = ({
   onConnectWallet,
@@ -65,14 +72,24 @@ const RegistrationPage = ({
   const [showWebcamModal, setShowWebcamModal] = useState(false);
   const [selfieError, setSelfieError] = useState('');
 
-  // Face detection state
+  // Face detection, LinkedIn-style active liveness & biometric face match state
   const [faceDetectionReady, setFaceDetectionReady] = useState(false);
   const [faceDetectionError, setFaceDetectionError] = useState('');
-  const [guidanceMessage, setGuidanceMessage] = useState('Position your face within the oval');
+  const [guidanceMessage, setGuidanceMessage] = useState('Look straight at the camera');
+  const [livenessStage, setLivenessStage] = useState('center'); // 'center' | 'turn_right' | 'turn_left' | 'hold_still' | 'done'
+  const [livenessResult, setLivenessResult] = useState(null);
+  const [faceMatchResult, setFaceMatchResult] = useState(null);
+  const [isComparingFaces, setIsComparingFaces] = useState(false);
   const [countdown, setCountdown] = useState(null);
   const [isAutoCapturing, setIsAutoCapturing] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState('');
+
+  // IP & GPS Location Verification state (for out-of-county voters e.g. ID in Mombasa, voting in Mandera)
+  const [ipLocation, setIpLocation] = useState(null);
+  const [gpsLocation, setGpsLocation] = useState(null);
+  const [locationVerification, setLocationVerification] = useState(null);
+  const [isCheckingLocation, setIsCheckingLocation] = useState(false);
 
   // Webcam refs
   const videoRef = useRef(null);
@@ -81,6 +98,8 @@ const RegistrationPage = ({
   const detectionIntervalRef = useRef(null);
   const holdTimerRef = useRef(null);
   const holdStartTimeRef = useRef(null);
+  const livenessStageRef = useRef('center');
+  const livenessStepsRef = useRef([]);
 
   // Strong stop camera function - ensures complete cleanup
   const stopCamera = () => {
@@ -282,21 +301,13 @@ const RegistrationPage = ({
     setOcrResult(null);
 
     try {
-      const { text: frontText } = await runOcrOnImage(frontBase64, (p) => setOcrProgress(p));
-      let backText = '';
-      if (backBase64) {
-        try {
-          const { text } = await runOcrOnImage(backBase64);
-          backText = text;
-        } catch (_) {}
-      }
-
-      const result = verifyKenyanIdDocument({
-        frontText,
-        backText,
+      const result = await runEnhancedIdOcr({
+        frontBase64,
+        backBase64,
         expectedId: personalDetails.nationalId,
         expectedFullName: personalDetails.fullName,
         expectedDob: personalDetails.dob,
+        onProgress: (p) => setOcrProgress(p),
       });
 
       setOcrResult(result);
@@ -313,6 +324,60 @@ const RegistrationPage = ({
       setOcrProgress(0);
     }
   };
+
+  // Auto-detect IP location when entering Step 2 or Step 3
+  useEffect(() => {
+    if ((currentStep === 2 || currentStep === 3) && !ipLocation) {
+      setIsCheckingLocation(true);
+      detectIpLocation()
+        .then((res) => setIpLocation(res))
+        .catch(() => {})
+        .finally(() => setIsCheckingLocation(false));
+    }
+  }, [currentStep, ipLocation]);
+
+  // Re-evaluate location trust signal whenever county, OCR provenance, IP, or GPS changes
+  useEffect(() => {
+    if (!votingArea.county) {
+      setLocationVerification(null);
+      return;
+    }
+    const idProvenance = ocrResult?.homeAreaAtIssue || ocrResult?.cardIssue || null;
+    const evaluation = evaluateLocationConfirmation({
+      selectedCounty: votingArea.county,
+      idProvenance,
+      ipLocation,
+      gpsLocation,
+    });
+    setLocationVerification(evaluation);
+  }, [votingArea.county, ocrResult, ipLocation, gpsLocation]);
+
+  const handleConfirmGpsLocation = async () => {
+    setIsCheckingLocation(true);
+    const gps = await requestGpsLocation();
+    setGpsLocation(gps);
+    setIsCheckingLocation(false);
+  };
+
+  // Automatically compare ID Front portrait against Live Selfie using 128D face descriptors
+  useEffect(() => {
+    let cancelled = false;
+    if (!idFrontPreview || !selfiePreview) {
+      setFaceMatchResult(null);
+      return;
+    }
+    setIsComparingFaces(true);
+    compareFaces(idFrontPreview, selfiePreview)
+      .then((res) => {
+        if (!cancelled) setFaceMatchResult(res);
+      })
+      .finally(() => {
+        if (!cancelled) setIsComparingFaces(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [idFrontPreview, selfiePreview]);
 
   const handleApplyExtractedId = (newId) => {
     if (!newId) return;
@@ -371,70 +436,107 @@ const RegistrationPage = ({
   }, [cameraReady]);
 
   const startDetectionLoop = () => {
-    // Clear any existing interval
     if (detectionIntervalRef.current) {
       clearInterval(detectionIntervalRef.current);
       detectionIntervalRef.current = null;
     }
 
-    // Run detection every 400ms
+    // Run LinkedIn-style active liveness detection every 250ms:
+    // center -> turn_right -> turn_left -> hold_still -> auto-capture
     detectionIntervalRef.current = setInterval(async () => {
       if (!videoRef.current || !isFaceDetectionAvailable()) {
         return;
       }
 
       const video = videoRef.current;
-      
-      // Skip if video is not ready
       if (video.readyState !== 4 || isAutoCapturing) {
         return;
       }
 
       try {
         const detection = await detectFace(video);
-        
+
         if (!detection) {
-          setGuidanceMessage('Position your face within the oval');
+          setGuidanceMessage('Position your face inside the oval');
           holdStartTimeRef.current = null;
           return;
         }
 
-        console.log('[RegistrationPage] Face detected:', {
-          box: detection.detection.box,
-          landmarks: detection.landmarks ? 'loaded' : 'none'
-        });
+        const stage = livenessStageRef.current;
+        const headPose = estimateHeadPose(detection);
 
-        // Check face position (oval is 192px x 240px approximately)
-        const positionCheck = checkFacePosition(
-          detection,
-          video.videoWidth,
-          video.videoHeight,
-          192, // oval width (w-48 = 12rem = 192px)
-          240  // oval height (h-60 = 15rem = 240px)
-        );
-
-        setGuidanceMessage(positionCheck.message);
-
-        if (positionCheck.isValid) {
-          // Face is properly positioned
-          if (!holdStartTimeRef.current) {
-            holdStartTimeRef.current = Date.now();
-            console.log('[RegistrationPage] Auto-capture conditions met - starting hold timer');
+        if (stage === 'center') {
+          const positionCheck = checkFacePosition(
+            detection,
+            video.videoWidth,
+            video.videoHeight,
+            192,
+            240
+          );
+          if (!positionCheck.isValid) {
+            setGuidanceMessage(positionCheck.message);
+            holdStartTimeRef.current = null;
+            return;
           }
-
-          const holdDuration = Date.now() - holdStartTimeRef.current;
-          
-          // If held for 2 seconds, start countdown
-          if (holdDuration >= 2000 && !isAutoCapturing) {
+          if (headPose.pose !== 'center') {
+            setGuidanceMessage('Look straight ahead at the camera');
+            holdStartTimeRef.current = null;
+            return;
+          }
+          setGuidanceMessage('Great! Hold straight…');
+          if (!holdStartTimeRef.current) holdStartTimeRef.current = Date.now();
+          if (Date.now() - holdStartTimeRef.current >= 650) {
+            holdStartTimeRef.current = null;
+            livenessStepsRef.current = ['center'];
+            livenessStageRef.current = 'turn_right';
+            setLivenessStage('turn_right');
+            setGuidanceMessage('Slowly turn your head to the RIGHT →');
+          }
+        } else if (stage === 'turn_right') {
+          setGuidanceMessage('Slowly turn your head to the RIGHT →');
+          if (headPose.pose === 'right' || headPose.yaw >= 0.14) {
+            if (!livenessStepsRef.current.includes('turn_right')) {
+              livenessStepsRef.current = [...livenessStepsRef.current, 'turn_right'];
+            }
+            holdStartTimeRef.current = null;
+            livenessStageRef.current = 'turn_left';
+            setLivenessStage('turn_left');
+            setGuidanceMessage('Great! Now turn your head to the LEFT ←');
+          }
+        } else if (stage === 'turn_left') {
+          setGuidanceMessage('Now turn your head to the LEFT ←');
+          if (headPose.pose === 'left' || headPose.yaw <= -0.14) {
+            if (!livenessStepsRef.current.includes('turn_left')) {
+              livenessStepsRef.current = [...livenessStepsRef.current, 'turn_left'];
+            }
+            holdStartTimeRef.current = null;
+            livenessStageRef.current = 'hold_still';
+            setLivenessStage('hold_still');
+            setGuidanceMessage('Liveness passed! Look straight & hold still…');
+          }
+        } else if (stage === 'hold_still') {
+          if (headPose.pose !== 'center') {
+            setGuidanceMessage('Look straight ahead for final photo capture');
+            holdStartTimeRef.current = null;
+            return;
+          }
+          setGuidanceMessage('Hold still — capturing photo…');
+          if (!holdStartTimeRef.current) holdStartTimeRef.current = Date.now();
+          if (Date.now() - holdStartTimeRef.current >= 700 && !isAutoCapturing) {
+            livenessStageRef.current = 'done';
+            setLivenessStage('done');
+            setLivenessResult({
+              passed: true,
+              steps: livenessStepsRef.current,
+              completedAt: new Date().toISOString(),
+            });
             startAutoCaptureCountdown();
           }
-        } else {
-          holdStartTimeRef.current = null;
         }
       } catch (error) {
         console.error('[RegistrationPage] Face detection error:', error);
       }
-    }, 400);
+    }, 250);
   };
 
   const startAutoCaptureCountdown = () => {
@@ -482,7 +584,10 @@ const RegistrationPage = ({
     setCameraReady(false);
     setFaceDetectionReady(false);
     setCameraError('');
-    setGuidanceMessage('Position your face within the oval');
+    setGuidanceMessage('Look straight at the camera');
+    setLivenessStage('center');
+    livenessStageRef.current = 'center';
+    livenessStepsRef.current = [];
     setCountdown(null);
     setIsAutoCapturing(false);
     holdStartTimeRef.current = null;
@@ -778,7 +883,15 @@ const RegistrationPage = ({
         idBackBase64: cleanBack,
         ocrMatched: ocrResult?.isValid || false,
         ocrSummary: ocrResult?.summary || '',
+        ocrExtractedName: ocrResult?.extractedName || '',
+        ocrNameMatched: ocrResult?.nameMatched || false,
+        aiOcrEnhanced: Boolean(ocrResult?.aiEnhanced),
         selfieBase64: cleanSelfie,
+        livenessPassed: Boolean(livenessResult?.passed),
+        livenessResult: livenessResult || null,
+        faceMatchResult: faceMatchResult || null,
+        locationVerification: locationVerification || null,
+        idProvenanceCounty: locationVerification?.idProvenanceCounty || null,
         status: initialStatus,
         smileStatus: smileStatus,
         smileJobId: smileResult.jobId || null,
@@ -1359,12 +1472,33 @@ const RegistrationPage = ({
                         </span>
                       </div>
                       {ocrResult.extractedName && (
+                        <div className="col-span-2 pt-1 border-t border-gray-100 flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-gray-500 block text-[11px]">Extracted Full Name:</span>
+                            <span className="font-semibold text-gray-800">{ocrResult.extractedName}</span>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                            ocrResult.nameMatched ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-700'
+                          }`}>
+                            {ocrResult.nameMatched ? `Name Matched (${ocrResult.nameMatchScore || 100}%)` : 'Name Mismatch'}
+                          </span>
+                        </div>
+                      )}
+                      {(ocrResult.homeAreaAtIssue?.districtOfBirth || ocrResult.homeAreaAtIssue?.homeDistrict || ocrResult.cardIssue?.placeOfIssue) && (
                         <div className="col-span-2 pt-1 border-t border-gray-100">
-                          <span className="text-gray-500 block text-[11px]">Extracted Name:</span>
-                          <span className="font-semibold text-gray-800">{ocrResult.extractedName}</span>
+                          <span className="text-gray-500 block text-[11px]">ID Issue / Birth Area (Back/Front):</span>
+                          <span className="font-medium text-gray-800">
+                            {ocrResult.homeAreaAtIssue?.districtOfBirth || ocrResult.homeAreaAtIssue?.homeDistrict || ocrResult.cardIssue?.placeOfIssue}
+                          </span>
                         </div>
                       )}
                     </div>
+
+                    {ocrResult.aiEnhanced && (
+                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[11px] font-semibold border border-indigo-200">
+                        AI Vision OCR Assisted ({ocrResult.aiProvider})
+                      </div>
+                    )}
 
                     {/* Typo resolution helper */}
                     {!ocrResult.isValid && ocrResult.extractedId && ocrResult.extractedId !== personalDetails.nationalId && (
@@ -1398,9 +1532,49 @@ const RegistrationPage = ({
                 )}
               </div>
 
+              {/* Location & Out-of-County Verification */}
+              <div className="border border-gray-200 rounded-xl p-4 bg-gray-50/60">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <h3 className="text-base font-semibold text-gray-800">2. Current Location & Residency Confirmation</h3>
+                  <button
+                    type="button"
+                    onClick={handleConfirmGpsLocation}
+                    disabled={isCheckingLocation}
+                    className="px-3 py-1.5 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors"
+                  >
+                    {isCheckingLocation ? 'Checking Location…' : 'Verify Exact GPS Location'}
+                  </button>
+                </div>
+                {locationVerification ? (
+                  <div className={`p-3 rounded-lg border text-xs space-y-1.5 ${
+                    locationVerification.status === 'gps_confirmed' || locationVerification.status === 'ip_confirmed'
+                      ? 'bg-green-50 border-green-200 text-green-900'
+                      : locationVerification.status === 'outside_kenya'
+                      ? 'bg-red-50 border-red-200 text-red-900'
+                      : 'bg-blue-50 border-blue-200 text-blue-900'
+                  }`}>
+                    <div className="flex flex-wrap gap-3 font-medium">
+                      <span>Voting County: <strong>{locationVerification.selectedCounty}</strong></span>
+                      {locationVerification.idProvenanceCounty && (
+                        <span>ID Card Area: <strong>{locationVerification.idProvenanceCounty}</strong></span>
+                      )}
+                      {locationVerification.detectedCounty && (
+                        <span>Detected Location: <strong>{locationVerification.detectedCounty}</strong></span>
+                      )}
+                      {!locationVerification.detectedCounty && locationVerification.ipCity && (
+                        <span>IP Network: <strong>{locationVerification.ipCity}, {locationVerification.ipCountry}</strong></span>
+                      )}
+                    </div>
+                    <p>{locationVerification.summary}</p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-500">Checking your IP location to confirm voting area…</p>
+                )}
+              </div>
+
               {/* Selfie Section */}
               <div>
-                <h3 className="text-base font-semibold text-gray-800 mb-3">2. Live Facial Selfie</h3>
+                <h3 className="text-base font-semibold text-gray-800 mb-3">3. Live Facial Liveness & Selfie (Turn Right → Turn Left)</h3>
                 <div className="border-2 border-dashed border-gray-300 rounded-xl p-5 text-center bg-gray-50/50">
                   {selfiePreview ? (
                     <div className="space-y-3">
@@ -1410,15 +1584,45 @@ const RegistrationPage = ({
                         className="w-28 h-28 object-cover rounded-full mx-auto shadow-md border-2 border-green-500"
                       />
                       <div>
-                        <p className="text-xs text-green-700 font-medium">Selfie captured</p>
+                        <p className="text-xs text-green-700 font-medium">
+                          {livenessResult?.passed
+                            ? 'Active Liveness Passed (Center → Right → Left) & Selfie Captured'
+                            : 'Selfie captured'}
+                        </p>
                         <button
                           type="button"
                           onClick={retakeSelfie}
                           className="text-xs text-blue-600 hover:text-blue-800 underline mt-1 font-medium"
                         >
-                          Retake Selfie
+                          Retake Liveness Selfie
                         </button>
                       </div>
+
+                      {/* Automated Biometric Face-to-ID Comparison */}
+                      {isComparingFaces && (
+                        <div className="mt-2 p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800">
+                          Comparing live selfie biometrics against your National ID portrait…
+                        </div>
+                      )}
+                      {!isComparingFaces && faceMatchResult && (
+                        <div className={`mt-2 p-3 rounded-lg border text-xs text-left ${
+                          faceMatchResult.matched
+                            ? 'bg-green-50 border-green-300 text-green-900'
+                            : faceMatchResult.confidenceTier === 'review'
+                            ? 'bg-amber-50 border-amber-300 text-amber-900'
+                            : 'bg-red-50 border-red-300 text-red-900'
+                        }`}>
+                          <div className="flex items-center justify-between font-semibold mb-1">
+                            <span>Biometric Face-to-ID Match</span>
+                            {faceMatchResult.compared && (
+                              <span className="px-2 py-0.5 rounded bg-white border text-gray-800">
+                                {faceMatchResult.similarity}% Similarity
+                              </span>
+                            )}
+                          </div>
+                          <p>{faceMatchResult.message}</p>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div>
@@ -1431,9 +1635,11 @@ const RegistrationPage = ({
                         onClick={startWebcam}
                         className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 transition-colors shadow-sm"
                       >
-                        Open Camera & Take Selfie
+                        Start Liveness Check & Take Selfie
                       </button>
-                      <p className="text-xs text-gray-400 mt-2">Facial biometrics are cross-referenced with your National ID photo.</p>
+                      <p className="text-xs text-gray-400 mt-2">
+                        Follow the on-screen prompts (look straight, turn right, turn left) to verify you are a real person matching your ID photo.
+                      </p>
                     </div>
                   )}
                 </div>
@@ -1487,7 +1693,10 @@ const RegistrationPage = ({
         <div className="fixed inset-0 z-50 bg-black bg-opacity-75 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="bg-green-800 text-white p-4 flex justify-between items-center">
-              <h3 className="text-lg font-semibold">Take Your Selfie</h3>
+              <div>
+                <h3 className="text-lg font-semibold">Biometric Liveness Verification</h3>
+                <p className="text-xs text-green-200">Look straight → Turn Right → Turn Left → Auto-Capture</p>
+              </div>
               <button
                 onClick={closeWebcamModal}
                 className="text-white hover:text-gray-200"
@@ -1498,9 +1707,38 @@ const RegistrationPage = ({
               </button>
             </div>
 
+            {/* LinkedIn-style 4-step liveness progress bar */}
+            <div className="bg-gray-900 px-4 py-2.5 flex items-center justify-between gap-1 text-[11px] font-semibold">
+              {[
+                { key: 'center', label: '1. Center' },
+                { key: 'turn_right', label: '2. Turn Right →' },
+                { key: 'turn_left', label: '3. ← Turn Left' },
+                { key: 'hold_still', label: '4. Capture' },
+              ].map((step, idx) => {
+                const order = ['center', 'turn_right', 'turn_left', 'hold_still', 'done'];
+                const currentIdx = order.indexOf(livenessStage);
+                const done = currentIdx > idx;
+                const active = currentIdx === idx;
+                return (
+                  <div
+                    key={step.key}
+                    className={`flex-1 text-center py-1 rounded ${
+                      done
+                        ? 'bg-green-600 text-white'
+                        : active
+                        ? 'bg-blue-600 text-white animate-pulse'
+                        : 'bg-gray-800 text-gray-400'
+                    }`}
+                  >
+                    {done ? `✓ ${step.label}` : step.label}
+                  </div>
+                );
+              })}
+            </div>
+
             {/* Video container - always visible */}
             <div className="relative bg-black overflow-hidden" style={{ height: '384px' }}>
-              {/* Video element - always rendered */}
+              {/* Video element - mirrored for natural head-turn UX */}
               <video
                 ref={videoRef}
                 autoPlay
@@ -1511,7 +1749,8 @@ const RegistrationPage = ({
                   height: "100%",
                   objectFit: "cover",
                   display: "block",
-                  backgroundColor: "black"
+                  backgroundColor: "black",
+                  transform: "scaleX(-1)"
                 }}
               />
               <canvas ref={canvasRef} className="hidden" />

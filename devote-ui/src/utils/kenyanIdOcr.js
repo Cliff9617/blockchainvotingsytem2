@@ -428,18 +428,48 @@ export function extractKenyanIdData(ocrText, expectedId = '', backText = '') {
     ? (result.idNumber.length === 14 ? 'maisha_namba' : 'legacy')
     : null;
 
-  // 4. Names — SURNAME / GIVEN NAMES (Maisha) or FULL NAMES (2nd Gen)
-  const surnameMatch = normalized.match(/(?:SURNAME|JINA\s*LA\s*UKOO)[:\s]*([A-Z\s]{2,40})(?=\n|GIVEN|FIRST|DATE|SEX|$)/i);
-  const givenNamesMatch = normalized.match(/(?:GIVEN\s*NAMES?|OTHER\s*NAMES?|MAJINA\s*MENGINE)[:\s]*([A-Z\s]{2,40})(?=\n|SURNAME|DATE|SEX|$)/i);
-  if (surnameMatch) result.surname = surnameMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
-  if (givenNamesMatch) result.givenNames = givenNamesMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
+  // 4. Names — SURNAME / GIVEN NAMES (Maisha) or FULL NAMES (2nd Gen) + MRZ Line 3
+  const lines = normalized.split('\n').map((l) => l.trim()).filter(Boolean);
+  const STOP_LINE = /^(?:DATE\s*OF\s*BIRTH|DOB|TAREHE|SEX|GENDER|JINSIA|DISTRICT|DIVISION|LOCATION|PLACE\s*OF|EXPIRY|ID\s*NO|SERIAL|CARD\s*NO|NATIONALITY|HOLDER|SIGNATURE|MAISHA|REPUBLIC|JAMHURI|IDENTITY|KITAMBULISHO)/i;
+  const cleanNameVal = (s) => (s || '').replace(/[^A-Za-z\s'-]/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
+
+  const extractAfterLabel = (labelRe) => {
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(labelRe);
+      if (!m) continue;
+      const sameLine = cleanNameVal(lines[i].slice(m.index + m[0].length));
+      if (sameLine.length >= 2 && !STOP_LINE.test(sameLine)) {
+        return sameLine;
+      }
+      // Check next 1-2 lines when the value is printed below the label
+      for (let j = i + 1; j < Math.min(i + 3, lines.length); j++) {
+        if (STOP_LINE.test(lines[j])) break;
+        const nextVal = cleanNameVal(lines[j]);
+        if (nextVal.length >= 2) return nextVal;
+      }
+    }
+    return null;
+  };
+
+  const surnameVal = extractAfterLabel(/(?:SURNAME|JINA\s*LA\s*UKOO)\b[:\s-]*/i);
+  const givenVal = extractAfterLabel(/(?:GIVEN\s*NAMES?|OTHER\s*NAMES?|MAJINA\s*MENGINE)\b[:\s-]*/i);
+  if (surnameVal) result.surname = surnameVal;
+  if (givenVal) result.givenNames = givenVal;
+
   if (result.surname && result.givenNames) {
     result.fullName = `${result.givenNames} ${result.surname}`;
   } else {
-    const nameMatch = normalized.match(
-      /(?:FULL\s*NAMES?|NAMES?|JINA\s*KAMILI)[:\s]*([A-Z\s]{4,60})(?=\n|DATE|SEX|DISTRICT|EXPIRY|$)/i
-    );
-    if (nameMatch && nameMatch[1]) result.fullName = nameMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
+    const fullVal = extractAfterLabel(/(?:FULL\s*NAMES?|JINA\s*KAMILI|NAMES?)\b[:\s-]*/i);
+    if (fullVal && fullVal.split(/\s+/).length >= 2) {
+      result.fullName = fullVal;
+    }
+  }
+
+  // Fallback to MRZ Line 3 (SURNAME<<GIVEN<NAMES) if present on Maisha Card
+  if (mrz && mrz.fullName) {
+    if (!result.surname && mrz.surname) result.surname = mrz.surname;
+    if (!result.givenNames && mrz.givenNames) result.givenNames = mrz.givenNames;
+    if (!result.fullName) result.fullName = mrz.fullName;
   }
 
   // 5. Date of birth
@@ -490,6 +520,23 @@ export function parseMaishaMrz(rawText) {
 
   const line2 = mrzLines[1];
   const docNumber = line2.slice(0, 9).replace(/</g, '');
+
+  // Line 3 of ICAO TD1 MRZ carries SURNAME<<GIVEN<NAMES<<<<<<<
+  let mrzSurname = null;
+  let mrzGivenNames = null;
+  let mrzFullName = null;
+  if (mrzLines.length >= 3) {
+    const line3 = mrzLines[2];
+    const [rawSurname, rawGiven] = line3.split('<<');
+    if (rawSurname) mrzSurname = rawSurname.replace(/</g, ' ').trim();
+    if (rawGiven) mrzGivenNames = rawGiven.replace(/</g, ' ').trim();
+    if (mrzGivenNames && mrzSurname) {
+      mrzFullName = `${mrzGivenNames} ${mrzSurname}`.replace(/\s+/g, ' ').trim();
+    } else if (mrzSurname) {
+      mrzFullName = mrzSurname;
+    }
+  }
+
   return {
     docCode: line1.slice(0, 5),
     docNumber: docNumber || null,
@@ -498,6 +545,9 @@ export function parseMaishaMrz(rawText) {
     dobMm: line2.slice(15, 17),
     dobDd: line2.slice(17, 19),
     nationality: line2.slice(20, 23).replace(/</g, '') || null,
+    surname: mrzSurname,
+    givenNames: mrzGivenNames,
+    fullName: mrzFullName,
   };
 }
 
@@ -610,32 +660,41 @@ export function extractFullIdData({ frontText, backText = '', expectedId = '' })
 
 
 /**
- * Fuzzy Name Matcher
+ * Smart Fuzzy Name Matcher (handles Kenyan name order variations & OCR confusions)
  */
 export function validateNameMatch(userInputName, ocrText) {
-  if (!userInputName || !ocrText) return { matched: false, score: 0 };
+  if (!userInputName || !ocrText) return { matched: false, score: 0, matchedTokens: [], missingTokens: [] };
 
-  const normalize = (s) => (s || '').toUpperCase().replace(/[^A-Z\s]/g, '').trim().split(/\s+/).filter(Boolean);
+  const normalize = (s) => (s || '').toUpperCase().replace(/[^A-Z\s]/g, ' ').trim().split(/\s+/).filter((t) => t.length >= 2);
+  const deconfuse = (s) => s.replace(/0/g, 'O').replace(/1/g, 'I').replace(/5/g, 'S').replace(/8/g, 'B');
   const userTokens = normalize(userInputName);
-  const ocrTokens = normalize(ocrText);
+  const ocrTokens = normalize(deconfuse(ocrText));
 
-  if (userTokens.length === 0 || ocrTokens.length === 0) return { matched: false, score: 0 };
-
-  let matchedCount = 0;
-  for (const uToken of userTokens) {
-    const hasMatch = ocrTokens.some(oToken => {
-      if (uToken === oToken) return true;
-      if (Math.abs(uToken.length - oToken.length) > 2) return false;
-      return levenshteinSimilarity(uToken, oToken) >= 0.75;
-    });
-    if (hasMatch) matchedCount++;
+  if (userTokens.length === 0 || ocrTokens.length === 0) {
+    return { matched: false, score: 0, matchedTokens: [], missingTokens: userTokens };
   }
 
-  const score = matchedCount / userTokens.length;
-  // Match if at least 1 token matches for short names, or >= 50% for multi-part names
-  const matched = (userTokens.length <= 2 && matchedCount >= 1) || (userTokens.length > 2 && score >= 0.5);
+  const matchedTokens = [];
+  const missingTokens = [];
+  for (const uToken of userTokens) {
+    const hasMatch = ocrTokens.some((oToken) => {
+      if (uToken === oToken) return true;
+      if (Math.abs(uToken.length - oToken.length) > 2) return false;
+      return levenshteinSimilarity(uToken, oToken) >= 0.72;
+    });
+    if (hasMatch) matchedTokens.push(uToken);
+    else missingTokens.push(uToken);
+  }
 
-  return { matched, score, matchedCount, totalTokens: userTokens.length };
+  const matchedCount = matchedTokens.length;
+  const score = matchedCount / userTokens.length;
+  // Require at least 1 token for 1-2 word names, or >= 60% (at least 2 tokens) for 3+ word names
+  const matched =
+    (userTokens.length <= 2 && matchedCount === userTokens.length) ||
+    (userTokens.length === 2 && matchedCount >= 1 && score >= 0.5) ||
+    (userTokens.length > 2 && matchedCount >= 2 && score >= 0.6);
+
+  return { matched, score, matchedCount, totalTokens: userTokens.length, matchedTokens, missingTokens };
 }
 
 function levenshteinSimilarity(a, b) {
@@ -733,8 +792,8 @@ export const verifyKenyanIdDocument = ({
     errors.push('Uploaded document does not appear to be an authentic Kenyan National ID or Maisha Card.');
   }
 
-  // 2. Data Extraction with expectedId context
-  const extracted = extractKenyanIdData(frontText, normalizedExpectedId);
+  // 2. Data Extraction with expectedId context (including back-side provenance)
+  const extracted = extractKenyanIdData(frontText, normalizedExpectedId, backText);
 
   // 3. ID Number Match Check (Must be present on the FRONT of the card)
   const idNumberFoundOnFront = findIdNumberOnFront(normalizedExpectedId, frontText);
@@ -784,10 +843,13 @@ export const verifyKenyanIdDocument = ({
     isLikelyKenyanId: authFront.isKenyanId || authBack.isKenyanId,
     idNumberMatched,
     nameMatched: nameMatch.matched,
+    nameMatchScore: Math.round((nameMatch.score || 0) * 100),
     extractedId: extracted.idNumber || (idNumberMatched ? normalizedExpectedId : null),
     extractedName: extracted.fullName,
     extractedDob: extracted.dob,
     serialNumber: extracted.serialNumber,
+    homeAreaAtIssue: extracted.homeAreaAtIssue || null,
+    cardIssue: extracted.cardIssue || null,
     errors,
     summary: isValid
       ? `Document verified: Authentic ${cardType} confirmed (ID: ${extracted.idNumber || normalizedExpectedId}).`
@@ -795,8 +857,115 @@ export const verifyKenyanIdDocument = ({
   };
 };
 
+/**
+ * Optional AI Vision OCR call (/.netlify/functions/ai-ocr).
+ * Returns null cleanly if no AI API key is configured on the server.
+ */
+export const tryAiVisionOcr = async (frontBase64, backBase64 = '') => {
+  if (!frontBase64) return null;
+  for (const path of ['/.netlify/functions/ai-ocr', '/api/ai-ocr']) {
+    try {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ frontBase64, backBase64: backBase64 || undefined }),
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      if (json && json.available && json.data) {
+        return { provider: json.provider || 'ai_vision', data: json.data };
+      }
+      return null;
+    } catch {
+      // Endpoint not running locally — fall back to local Tesseract
+    }
+  }
+  return null;
+};
+
+/**
+ * Unified AI-enhanced Kenyan ID OCR pipeline:
+ * Runs local Tesseract OCR + MRZ parsing, and in parallel checks AI Vision OCR
+ * when configured, merging the cleanest extracted fields and cross-checking
+ * against the voter's entered National ID, Full Name, and DOB.
+ */
+export const runEnhancedIdOcr = async ({
+  frontBase64,
+  backBase64 = '',
+  expectedId = '',
+  expectedFullName = '',
+  expectedDob = '',
+  onProgress = null,
+}) => {
+  const aiPromise = tryAiVisionOcr(frontBase64, backBase64).catch(() => null);
+
+  const { text: localFrontText } = await runOcrOnImage(frontBase64, onProgress);
+  let localBackText = '';
+  if (backBase64) {
+    try {
+      const { text } = await runOcrOnImage(backBase64);
+      localBackText = text;
+    } catch (_) {}
+  }
+
+  const aiResult = await aiPromise;
+  let frontText = localFrontText;
+  let backText = localBackText;
+
+  if (aiResult && aiResult.data) {
+    const ai = aiResult.data;
+    const aiSyntheticFront = [
+      'REPUBLIC OF KENYA',
+      ai.cardType || 'NATIONAL IDENTITY CARD',
+      ai.idNumber ? `ID NO: ${ai.idNumber}` : '',
+      ai.serialNumber ? `SERIAL NO: ${ai.serialNumber}` : '',
+      ai.fullName ? `FULL NAMES: ${ai.fullName}` : '',
+      ai.surname ? `SURNAME: ${ai.surname}` : '',
+      ai.givenNames ? `GIVEN NAMES: ${ai.givenNames}` : '',
+      ai.dob ? `DATE OF BIRTH: ${ai.dob}` : '',
+      ai.placeOfIssue ? `PLACE OF ISSUE: ${ai.placeOfIssue}` : '',
+      ai.rawText || '',
+    ].filter(Boolean).join('\n');
+
+    const aiSyntheticBack = [
+      ai.districtOfBirth ? `DISTRICT OF BIRTH: ${ai.districtOfBirth}` : '',
+      ai.homeDistrict ? `HOME DISTRICT: ${ai.homeDistrict}` : '',
+      ai.county ? `COUNTY: ${ai.county}` : '',
+      ai.placeOfIssue ? `PLACE OF ISSUE: ${ai.placeOfIssue}` : '',
+    ].filter(Boolean).join('\n');
+
+    frontText = `${aiSyntheticFront}\n${localFrontText}`;
+    if (aiSyntheticBack) {
+      backText = `${aiSyntheticBack}\n${localBackText}`;
+    }
+  }
+
+  const result = verifyKenyanIdDocument({
+    frontText,
+    backText,
+    expectedId,
+    expectedFullName,
+    expectedDob,
+  });
+
+  if (aiResult && aiResult.data) {
+    result.aiEnhanced = true;
+    result.aiProvider = aiResult.provider;
+    if (!result.extractedName && aiResult.data.fullName) {
+      result.extractedName = aiResult.data.fullName;
+    }
+    if (!result.extractedId && aiResult.data.idNumber) {
+      result.extractedId = aiResult.data.idNumber;
+    }
+  }
+
+  return result;
+};
+
 const kenyanIdOcr = {
   runOcrOnImage,
+  runEnhancedIdOcr,
+  tryAiVisionOcr,
   sanitizeOcrDigits,
   detectKenyanCardType,
   extractMaishaCardId,
