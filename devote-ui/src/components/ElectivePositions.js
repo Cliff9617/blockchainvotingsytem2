@@ -1,4 +1,5 @@
 import React from 'react';
+import Reveal from './common/Reveal';
 
 // SVG icons for each elective position
 const PresidentIcon = () => (
@@ -69,47 +70,60 @@ const POSITION_ICONS = {
 const PositionCard = ({ position, level, seats, delay }) => {
   const Icon = POSITION_ICONS[position] || PresidentIcon;
   return (
-    <div
-      className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-all duration-300 transform hover:-translate-y-2 border border-gray-100 group"
-      style={{ animationDelay: `${delay}ms` }}
-    >
-      <div className="w-14 h-14 rounded-xl bg-gradient-to-br from-dark-green-500 to-dark-green-700 flex items-center justify-center mb-5 group-hover:scale-110 transition-transform duration-300 text-white">
-        <Icon />
+    <Reveal delay={delay}>
+      <div className="h-full bg-white rounded-2xl p-6 border border-dark-green-100 hover:border-dark-green-400 shadow-sm hover:shadow-xl transition-all duration-500 ease-editorial hover:-translate-y-1.5 group">
+        <div className="flex items-start justify-between mb-6">
+          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-dark-green-600 to-dark-green-800 flex items-center justify-center group-hover:scale-105 transition-transform duration-300 text-white shadow-sm">
+            <Icon />
+          </div>
+          <span className="px-2.5 py-1 rounded-full bg-dark-green-50 text-dark-green-700 border border-dark-green-100 text-[11px] font-semibold uppercase tracking-wider">
+            {level}
+          </span>
+        </div>
+        <h3 className="font-display text-xl font-bold text-dark-green-900 mb-3">{position}</h3>
+        <div className="pt-3 border-t border-dark-green-50 flex items-center justify-between text-sm">
+          <span className="text-gray-500">Elective Seats</span>
+          <span className="font-mono font-semibold text-dark-green-700">
+            {seats} {seats === '1' ? 'seat' : 'seats'}
+          </span>
+        </div>
       </div>
-      <h3 className="text-xl font-bold text-dark-green-800 mb-2">{position}</h3>
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-          {level}
-        </span>
-        <span className="text-sm font-semibold text-dark-green-600">
-          {seats} {seats === '1' ? 'seat' : 'seats'}
-        </span>
-      </div>
-    </div>
+    </Reveal>
   );
 };
 
 const ElectivePositions = () => {
   const positions = [
-    { position: 'President', level: 'National Level', seats: '1' },
-    { position: 'Governor', level: 'County Level', seats: '47' },
-    { position: 'Senator', level: 'County Level', seats: '47' },
-    { position: 'Woman Representative', level: 'County Level', seats: '47' },
-    { position: 'Member of Parliament', level: 'Constituency Level', seats: '290' },
-    { position: 'Member of County Assembly', level: 'Ward Level', seats: '1,450' },
+    { position: 'President', level: 'National', seats: '1' },
+    { position: 'Governor', level: 'County', seats: '47' },
+    { position: 'Senator', level: 'County', seats: '47' },
+    { position: 'Woman Representative', level: 'County', seats: '47' },
+    { position: 'Member of Parliament', level: 'Constituency', seats: '290' },
+    { position: 'Member of County Assembly', level: 'Ward', seats: '1,450' },
   ];
 
   return (
-    <section id="positions" className="py-20 bg-white">
+    <section id="positions" className="py-24 bg-[#F6FAF7] border-y border-dark-green-100/70">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center mb-12">
-          <h2 className="text-3xl md:text-4xl font-bold text-dark-green-800 mb-4">
-            6 Elective Positions
-          </h2>
-          <p className="text-lg text-gray-600 max-w-2xl mx-auto">
-            Every eligible Kenyan votes for six positions, from national to grassroots level.
-          </p>
-        </div>
+        <Reveal>
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-14">
+            <div className="max-w-2xl">
+              <p className="text-[11px] uppercase tracking-[0.2em] font-semibold text-dark-green-600 mb-3">
+                Six-Tier Ballot
+              </p>
+              <h2 className="font-display text-3xl md:text-4xl font-bold text-dark-green-900 mb-3">
+                6 Elective Positions
+              </h2>
+              <p className="text-base md:text-lg text-gray-600">
+                Every eligible Kenyan votes across six constitutional offices, from national leadership to ward representation.
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white border border-dark-green-100 text-xs font-semibold text-dark-green-800 shadow-sm self-start">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span>1,882 Total Seats Nationwide</span>
+            </div>
+          </div>
+        </Reveal>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {positions.map((pos, index) => (
@@ -118,7 +132,7 @@ const ElectivePositions = () => {
               position={pos.position}
               level={pos.level}
               seats={pos.seats}
-              delay={index * 100}
+              delay={index * 70}
             />
           ))}
         </div>

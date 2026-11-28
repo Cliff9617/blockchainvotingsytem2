@@ -4,15 +4,22 @@ const Footer = () => {
   const currentYear = new Date().getFullYear();
 
   return (
-    <footer id="results" className="bg-dark-green-900 text-white pt-16 pb-8">
+    <footer id="results" className="bg-dark-green-900 text-white pt-16 pb-8 border-t border-dark-green-800">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 mb-12">
           {/* Brand & Description */}
           <div className="lg:col-span-1">
-            <h2 className="text-2xl font-bold mb-3">DeVote</h2>
-            <p className="text-sm text-dark-green-200 mb-4">Kenya Elections</p>
-            <p className="text-gray-400 text-sm leading-relaxed">
-              Kenya's blockchain-powered electoral system. Transparent, secure, and built for every Kenyan.
+            <div className="flex items-center gap-2.5 mb-3">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center font-display font-bold text-emerald-300">
+                D
+              </div>
+              <h2 className="font-display text-2xl font-bold tracking-tight">DeVote</h2>
+            </div>
+            <p className="text-xs uppercase tracking-[0.16em] text-emerald-300 font-semibold mb-3">
+              Kenya Elections
+            </p>
+            <p className="text-dark-green-200/80 text-sm leading-relaxed">
+              Kenya&apos;s biometric and blockchain-powered electoral platform. Transparent, verifiable, and built for all 47 counties.
             </p>
           </div>
 

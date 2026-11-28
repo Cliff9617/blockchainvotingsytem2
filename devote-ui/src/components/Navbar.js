@@ -111,30 +111,35 @@ const Navbar = ({ onConnectWallet, isConnected, account, onNavigate, resultsLock
   }, []);
 
   return (
-    <nav className="sticky top-0 z-50 bg-white shadow-md">
+    <nav className="sticky top-0 z-50 bg-white/90 backdrop-blur-md border-b border-dark-green-100/80 transition-all duration-300">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between items-center h-16">
+        <div className="flex justify-between items-center h-18">
           {/* Logo */}
-          <div 
-            className="flex items-center cursor-pointer"
+          <div
+            className="flex items-center gap-3 cursor-pointer group"
             onClick={() => handleNavClick('Home')}
           >
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-dark-green-600 to-dark-green-800 flex items-center justify-center text-white font-display font-bold text-lg shadow-sm group-hover:shadow-md group-hover:scale-105 transition-all duration-300 ease-editorial">
+              D
+            </div>
             <div className="flex-shrink-0">
-              <h1 className="text-2xl font-bold text-dark-green-800">DeVote</h1>
-              <p className="text-xs text-dark-green-600 -mt-1">Kenya Elections</p>
+              <h1 className="text-xl font-display font-bold text-dark-green-900 tracking-tight">DeVote</h1>
+              <p className="text-[11px] uppercase tracking-[0.16em] font-semibold text-dark-green-600 -mt-0.5">
+                Kenya Elections
+              </p>
             </div>
           </div>
 
           {/* Desktop Navigation */}
-          <div className="hidden md:flex items-center space-x-8">
+          <div className="hidden md:flex items-center gap-1.5 bg-dark-green-50/70 p-1.5 rounded-full border border-dark-green-100/80">
             {navLinks.map((link) => (
               <button
                 key={link}
                 onClick={() => handleNavClick(link)}
-                className={`inline-flex items-center gap-1.5 text-sm font-medium transition-colors duration-200 ${
+                className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-medium transition-all duration-300 ease-editorial ${
                   activeLink === link
-                    ? 'text-dark-green-700 border-b-2 border-dark-green-500 pb-1'
-                    : 'text-gray-600 hover:text-dark-green-600'
+                    ? 'bg-white text-dark-green-800 shadow-sm font-semibold'
+                    : 'text-gray-600 hover:text-dark-green-700 hover:bg-white/60'
                 }`}
               >
                 <span>{link}</span>
@@ -148,13 +153,13 @@ const Navbar = ({ onConnectWallet, isConnected, account, onNavigate, resultsLock
           </div>
 
           {/* Connect Wallet Button */}
-          <div className="hidden md:flex items-center">
+          <div className="hidden md:flex items-center gap-3">
             <button
               onClick={onConnectWallet}
-              className={`px-4 py-2 rounded-lg font-medium text-sm transition-all duration-200 ${
+              className={`btn-editorial px-5 py-2.5 rounded-full font-semibold text-sm ${
                 isConnected
-                  ? 'bg-dark-green-100 text-dark-green-700 hover:bg-dark-green-200'
-                  : 'bg-dark-green-600 text-white hover:bg-dark-green-700 shadow-md hover:shadow-lg'
+                  ? 'bg-dark-green-50 text-dark-green-800 border border-dark-green-200 hover:bg-dark-green-100'
+                  : 'bg-dark-green-700 text-white hover:bg-dark-green-800 shadow-sm hover:shadow-md'
               }`}
             >
               {isConnected && account

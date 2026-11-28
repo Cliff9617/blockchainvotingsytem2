@@ -1081,7 +1081,7 @@ const RegistrationPage = ({
   );
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-[#F6FAF7]">
       <Navbar
         onConnectWallet={onConnectWallet}
         isConnected={isConnected}
@@ -1091,15 +1091,20 @@ const RegistrationPage = ({
 
       <div className="max-w-4xl mx-auto px-4 py-12">
         {/* Header */}
-        <div className="text-center mb-10">
-          <h1 className="text-4xl font-bold text-gray-900 mb-3">Voter Registration</h1>
-          <p className="text-gray-600 text-lg">
-            Register to vote in the upcoming elections. Complete all steps to submit your registration request.
+        <div className="text-center mb-10 animate-fade-in">
+          <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-dark-green-50 border border-dark-green-200 text-[11px] uppercase tracking-[0.18em] font-semibold text-dark-green-700 mb-3">
+            Republic of Kenya · Biometric KYC
+          </span>
+          <h1 className="font-display text-3xl md:text-4xl font-bold text-dark-green-900 mb-3 tracking-tight">
+            Voter Registration
+          </h1>
+          <p className="text-gray-600 text-base md:text-lg max-w-2xl mx-auto">
+            Verify your Kenyan National ID, confirm your voting area, and complete active biometric liveness to join the electoral roll.
           </p>
         </div>
 
         {/* Step Indicator */}
-        <div className="bg-white rounded-xl shadow-md p-6 mb-8">
+        <div className="bg-white rounded-2xl border border-dark-green-100 shadow-sm p-6 mb-8">
           <div className="flex justify-between items-center">
             <StepIndicator 
               step={1} 
@@ -1107,14 +1112,14 @@ const RegistrationPage = ({
               isActive={currentStep === 1} 
               isCompleted={currentStep > 1} 
             />
-            <div className={`flex-1 h-1 mx-4 ${currentStep > 1 ? 'bg-green-600' : 'bg-gray-200'}`}></div>
+            <div className={`flex-1 h-1 mx-4 rounded-full transition-colors duration-300 ${currentStep > 1 ? 'bg-dark-green-600' : 'bg-dark-green-100'}`}></div>
             <StepIndicator 
               step={2} 
               title="Voting Area" 
               isActive={currentStep === 2} 
               isCompleted={currentStep > 2} 
             />
-            <div className={`flex-1 h-1 mx-4 ${currentStep > 2 ? 'bg-green-600' : 'bg-gray-200'}`}></div>
+            <div className={`flex-1 h-1 mx-4 rounded-full transition-colors duration-300 ${currentStep > 2 ? 'bg-dark-green-600' : 'bg-dark-green-100'}`}></div>
             <StepIndicator 
               step={3} 
               title="ID & Selfie" 
@@ -1126,7 +1131,7 @@ const RegistrationPage = ({
 
         {/* Step 1: Personal Details */}
         {currentStep === 1 && (
-          <div className="bg-white rounded-xl shadow-md p-8">
+          <div className="bg-white rounded-2xl border border-dark-green-100 shadow-sm p-8 animate-slide-up">
             <h2 className="text-2xl font-bold text-gray-900 mb-6">Personal Details</h2>
             <div className="space-y-6">
               <div>
@@ -1247,7 +1252,7 @@ const RegistrationPage = ({
 
         {/* Step 2: Voting Area */}
         {currentStep === 2 && (
-          <div className="bg-white rounded-xl shadow-md p-8">
+          <div className="bg-white rounded-2xl border border-dark-green-100 shadow-sm p-8 animate-slide-up">
             <h2 className="text-2xl font-bold text-gray-900 mb-6">Voting Area</h2>
             <p className="text-gray-600 mb-6">Select your location to determine your voting constituency and ward.</p>
             <div className="flex items-start gap-2 bg-blue-50 border border-blue-200 rounded-lg p-3 mb-6">
@@ -1358,7 +1363,7 @@ const RegistrationPage = ({
 
         {/* Step 3: ID & Selfie */}
         {currentStep === 3 && (
-          <div className="bg-white rounded-xl shadow-md p-8">
+          <div className="bg-white rounded-2xl border border-dark-green-100 shadow-sm p-8 animate-slide-up">
             <h2 className="text-2xl font-bold text-gray-900 mb-1">National ID & Facial Verification</h2>
             <p className="text-gray-500 mb-6 text-sm">Supports both 2nd Gen Kenyan National IDs and 3rd Gen Maisha Cards.</p>
 
